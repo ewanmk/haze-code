@@ -1,0 +1,11 @@
+# built with: python scripts/build_exe.py
+dist/
+__pycache__/
+*.pyc
+
+# never commit models, keys or personal lists
+*.gguf
+keys.json
+models.json
+settings.json
+.env

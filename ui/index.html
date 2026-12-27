@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#130e11">
+<title>Haze Code</title>
+<link rel="icon" href="/ui/icon.png" type="image/png">
+<link rel="stylesheet" href="/ui/app.css">
+<script>window.HAZE_TOKEN = "__HAZE_TOKEN__";</script>
+</head>
+<body>
+<div class="app" id="app">
+  <canvas id="art" aria-hidden="true"></canvas>
+  <header class="bar" id="bar">
+    <span class="logo" aria-hidden="true"></span><span class="word">Haze Code</span>
+    <b class="title" id="title"></b>
+    <button class="path" id="cwdBtn"><span><bdi id="cwdText">No folder</bdi></span></button>
+    <span class="tools">
+      <button id="panelBtn" aria-label="Side panel" title="Browser, console and plan (Ctrl+`)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg></button>
+      <button id="settingsBtn" aria-label="Settings" title="Settings (Ctrl+,)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.9"/><circle cx="6" cy="11" r="1.9"/></svg></button>
+    </span>
+    <span class="win">
+      <button data-win="min" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6.500h8"/></svg></button>
+      <button data-win="max" aria-label="Maximize"><svg viewBox="0 0 12 12"><rect class="one" x="2" y="2" width="8" height="8" rx="1.500"/><path class="two" d="M4 4V3.200C4 2.500 4.500 2 5.200 2h3.600C9.500 2 10 2.500 10 3.200v3.600C10 7.500 9.500 8 8.800 8H8M3.200 4h3.600C7.500 4 8 4.500 8 5.200v3.600C8 9.500 7.500 10 6.800 10H3.200C2.500 10 2 9.500 2 8.800V5.200C2 4.500 2.500 4 3.200 4Z"/></svg></button>
+      <button data-win="close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="m2.500 2.500 7 7M9.500 2.500l-7 7"/></svg></button>
+    </span>
+  </header>
+  <aside class="side">
+    <div class="side-top" id="sideTop">
+      <button class="btn new" id="newSession" title="New session (Ctrl+N)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>New session</span></button>
+      <div class="btn search" id="search">
+        <button id="searchBtn" aria-label="Search" title="Search (Ctrl+K)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.500 10.500 3.500 3.500"/></svg></button>
+        <input id="searchInput" placeholder="Search" aria-label="Search sessions and commands" autocomplete="off" spellcheck="false" tabindex="-1">
+      </div>
+    </div>
+    <div class="results" id="results" role="listbox" aria-label="Search results" hidden></div>
+    <nav class="sessions" id="sessionList" aria-label="Sessions"></nav>
+    <button class="engine-card" id="engineCard" title="Choose a model">
+      <span class="ec-top"><span class="led" id="engineLed"></span><span id="engineState">No model loaded</span></span>
+      <span class="ec-name" id="engineName">Choose a model</span>
+      <span class="ec-meta" id="engineMeta"></span>
+      <span class="figures" id="figures"><span><b id="figSpeed">0</b>tokens a second</span><span><b id="figCtx">0%</b>context used</span></span>
+    </button>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="scroll" id="scroll"><div class="thread" id="thread"></div></section>
+
+    <footer class="composer-wrap">
+      <button class="to-end" id="toEnd" hidden>Jump to latest</button>
+      <div class="approvals" id="approvals"></div>
+      <div class="queued" id="queued" hidden></div>
+      <div class="hearth">
+        <div class="composer" id="composer">
+          <div class="suggest" id="suggest" hidden></div>
+          <div class="attachments" id="attachments"></div>
+          <textarea id="input" rows="1" placeholder="Ask for a change, a fix or an explanation" aria-label="Message" spellcheck="false"></textarea>
+          <div class="row">
+            <button class="round" id="plusBtn" popovertarget="plusMenu" aria-label="Add and options" title="Add and options"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+            <button class="pill" id="modeBtn" popovertarget="modeMenu" title="What it may do without asking (Shift+Tab)"><span id="modeName">Ask</span></button>
+            <label class="effort" id="effort">
+              <canvas aria-hidden="true"></canvas>
+              <span class="effort-pill"><input type="range" id="effortRange" min="0" max="3" step="0.01" aria-label="Effort"><b id="effortName">Medium</b></span>
+            </label>
+            <span class="status" id="status" role="status"></span>
+            <button class="send" id="sendBtn" title="Enter to send, Esc to stop">Send</button>
+          </div>
+          <input type="file" id="fileInput" accept="image/*" multiple hidden>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <aside class="panel" id="panel" hidden>
+    <div class="grip" id="panelGrip" aria-hidden="true"></div>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="browser" class="on">Browser</button>
+      <button role="tab" data-tab="console">Console</button>
+      <button role="tab" data-tab="plan">Plan</button>
+      <button role="tab" data-tab="engine">Engine</button>
+      <button class="x" id="panelClose" aria-label="Close panel" title="Ctrl+`">&times;</button>
+    </div>
+    <div class="tab tab-browser on" data-tab="browser">
+      <form class="address" id="address">
+        <button type="button" data-go="back" aria-label="Back" title="Back" disabled><svg viewBox="0 0 16 16"><path d="M10 3.500 5.500 8l4.500 4.500"/></svg></button>
+        <button type="button" data-go="forward" aria-label="Forward" title="Forward" disabled><svg viewBox="0 0 16 16"><path d="M6 3.500 10.500 8 6 12.500"/></svg></button>
+        <button type="button" data-go="reload" aria-label="Reload" title="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.500-3.550M13 2.500v2.700h-2.700"/></svg></button>
+        <input id="addressInput" placeholder="localhost:3000 or a web address" aria-label="Address" autocomplete="off" spellcheck="false">
+        <button type="button" data-go="outside" aria-label="Open in your own browser" title="Open in your own browser"><svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.500 8.500M11 9.500V13H3V5h3.500"/></svg></button>
+      </form>
+      <div class="pane-spot" id="paneSpot"><div class="pane-note" id="paneNote"><b>See what you're building</b><p>Type an address above, or ask the model to open and test the page it made. It can click, type, read the console and take screenshots here.</p></div></div>
+    </div>
+    <div class="tab tab-console" data-tab="console">
+      <pre class="console" id="consoleOut"></pre>
+      <form class="console-in" id="consoleForm"><span>PS&gt;</span><input id="consoleInput" aria-label="Command" placeholder="Run a command (the model doesn't see it)" autocomplete="off" spellcheck="false"></form>
+    </div>
+    <div class="tab tab-plan" data-tab="plan"><ol class="plan" id="planList"></ol><p class="empty-note" id="planEmpty">For bigger jobs, the step-by-step plan shows up here.</p></div>
+    <div class="tab tab-engine" data-tab="engine">
+      <h4>This PC</h4><pre class="machine" id="machine"></pre>
+      <h4>Model engine log</h4><pre class="log" id="engineLog"></pre>
+    </div>
+  </aside>
+</div>
+
+<div class="menu" id="plusMenu" popover>
+  <button data-do="attach"><span>Attach an image</span><kbd>or paste</kbd></button>
+  <hr>
+  <button data-do="mcp"><span>MCP servers</span><em id="plusMcp"></em></button>
+  <button data-do="skills"><span>Skills</span><em id="plusSkills"></em></button>
+  <hr>
+  <button data-do="think" role="switch" id="thinkRow"><span>Thinking</span><i class="switch"></i></button>
+  <button data-do="commands"><span>All commands</span><kbd>Ctrl K</kbd></button>
+</div>
+
+<div class="menu modes" id="modeMenu" popover role="radiogroup" aria-label="Permission mode">
+  <button data-mode="plan" role="radio"><b>Plan</b><small>Reads and researches. Changes nothing.</small></button>
+  <button data-mode="ask" role="radio"><b>Ask</b><small>Checks with you before edits and commands.</small></button>
+  <button data-mode="auto-edit" role="radio"><b>Auto-edit</b><small>Edits files freely. Asks before commands.</small></button>
+  <button data-mode="bypass" role="radio"><b>Bypass</b><small>Runs everything without asking. This session only.</small></button>
+</div>
+
+<dialog class="dlg settings" id="settings" aria-label="Settings">
+  <nav class="set-nav" id="setNav" role="tablist">
+    <h2>Settings</h2>
+    <button role="tab" data-set="general">General</button>
+    <button role="tab" data-set="models">Models</button>
+    <button role="tab" data-set="instructions">Instructions</button>
+    <button role="tab" data-set="mcp">MCP servers</button>
+    <button role="tab" data-set="skills">Skills</button>
+    <button role="tab" data-set="about">About</button>
+  </nav>
+  <button class="x" data-close aria-label="Close">&times;</button>
+  <div class="set-body" id="setBody" role="tabpanel"></div>
+</dialog>
+
+<dialog class="dlg ask" id="closing">
+  <h2>Still working</h2>
+  <p class="dlg-sub">A model is in the middle of a task.</p>
+  <div class="acts"><button class="btn primary" data-close-how="finish">Close, but let it finish</button><button class="btn" data-close-how="stop">Stop it and close</button><button class="btn" data-close-how="stay">Cancel</button></div>
+</dialog>
+
+<dialog class="dlg" id="folderDlg">
+  <header><h2>Project folder</h2><button class="x" data-close aria-label="Close">&times;</button></header>
+  <form id="folderForm" class="folder-form">
+    <input id="folderInput" placeholder="C:\path\to\project" aria-label="Folder path" spellcheck="false">
+    <button class="btn" type="button" id="pickFolder">Browse</button>
+    <button class="btn primary" type="submit">Open</button>
+  </form>
+  <div class="recent" id="recentDirs"></div>
+</dialog>
+
+<template id="emptyTpl">
+  <div class="empty">
+    <span class="beast" aria-hidden="true"></span>
+    <h1>What are we building?</h1>
+    <p data-about></p>
+    <div class="empty-actions"><button class="btn primary" data-act="model">Add a model</button><button class="btn" data-act="folder">Choose a folder</button></div>
+    <div class="recent" data-recent></div>
+  </div>
+</template>
+
+<script src="/ui/art.js"></script>
+<script src="/ui/md.js"></script>
+<script src="/ui/app.js"></script>
+<script src="/ui/controls.js"></script>
+<script src="/ui/settings.js"></script>
+<script src="/ui/browser.js"></script>
+<script>boot().catch(e => { document.body.append(el("div", "error", "Haze Code couldn't start: " + e.message)); });</script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+# Haze Code
+
+A coding agent for Windows that works with your own models: ones that run on your PC, or ones you reach with an
+API key. It reads and edits files, runs commands, searches the web, looks at images and tests pages in a built-in browser.
+
+**Start it:** unzip `Haze Code.zip`, keep the folder together, and open `Haze Code.exe` in it. Nothing else to install.
+
+**Give it a model** in Settings > Models. It comes with none:
+
+- **An API key** for OpenAI, Claude, Gemini, OpenRouter and others, or the address of any OpenAI-style server
+  (Ollama, LM Studio, your own). Keys are encrypted by Windows for your account and only sent to that service.
+- **A download** from Hugging Face. It shows which sizes fit on your graphics card.
+- **A .gguf file** you already have.
+
+Models on your PC run on [llama.cpp](https://github.com/ggml-org/llama.cpp), which Haze Code offers to download once.
+
+## Your messages
+
+Point at a message you sent to **edit** it and send it again, **rewind** to just before it (with or without putting the
+files back), or **branch** off into a new session. Changes made by commands can't be put back, only file edits.
+
+## Modes
+
+| Mode | What runs without asking |
+|---|---|
+| Plan | Reading and web only. It can't edit files. |
+| Ask | Reading and web. It asks before edits and commands. |
+| Auto-edit | Edits too. It still asks before commands. |
+| Bypass | Everything. Applies to the current session only, never to new ones. |
+
+`Shift+Tab` cycles modes, `Alt+Up/Down` changes effort, `Ctrl+K` searches sessions and commands, `Ctrl+,` opens settings, `` Ctrl+` `` opens the side panel, `Esc` stops, `/` lists commands,
+`@` mentions a file, and `!dir` runs a command yourself. Type while it works and the message goes out next.
+
+## Effort
+
+Low, Medium, High and Max set how long the model may think (400, 1,500 and 5,000 tokens, then no limit), how long
+a reply can be, and how carefully it is told to check its work. More effort is slower, not always better.
+
+## How it keeps the model focused
+
+- Every tool result is capped, and says so when something was left out.
+- References and web pages open one small piece at a time.
+- Old tool output is cleared at 60% of the context, and the chat is summarised at 80%.
+- Broad research goes to a sub-agent that returns only a short report.
+- A `HAZE.md` file in your project (rules, commands, notes) is read at the start of each session.
+
+## More tools
+
+- **Browser pane:** open what you're building next to the chat. The model can click, type, read the console and take
+  screenshots there. It has its own cookies, apart from your normal browser.
+- **MCP servers:** paste the JSON from a server's instructions in Settings.
+- **Skills:** instructions for one kind of job, in a folder with a `SKILL.md`. Type `/` and the name to use one yourself.
+- **System prompt:** edit all of it in Settings > Instructions, or add your own rules on top.
+
+## Web search
+
+Searches cover the whole web and need no account. Haze Code asks Parallel and You.com together and puts pages both
+found first, then tries DuckDuckGo. If all of them refuse, it uses Stack Overflow, MDN, GitHub and Wikipedia and tells the
+model that it did. Your search words go to those services; your files and chats don't.
+
+## Speed
+
+Your models and their settings are in `%USERPROFILE%\Haze Code\models.json`. The rule that matters most is to never fill the GPU: Windows
+quietly moves the overflow into normal RAM and the model gets 5 to 50 times slower. Each time a model loads,
+Haze Code measures what your other apps are using and fits the model around them. So if you open a game after loading a model and it turns slow, unload the model and
+load it again. With fewer apps open, the models get more of the GPU and run faster.
+
+To measure a change: `python scripts/bench.py qwen4-35b-a3b "" "--some-flag"`
+
+## If Windows Defender complains
+
+The app isn't signed with a paid certificate, and Defender sometimes guesses wrong about small unsigned programs. It's
+packaged as a plain folder, with nothing unpacking itself, to make that rare. If it happens, you can report it as a
+mistake at <https://www.microsoft.com/wdsi/filesubmission>.
+
+## Working on it
+
+- `haze/` the agent: `agent.py` (loop, modes, context), `tools.py`, `library.py` (models), `llm.py` (APIs), `engine.py`
+  (runs llama.cpp), `browser.py`, `mcp.py`, `skills.py`, `server.py`
+- `ui/` the window: `art.js` paints the glows and the fire, `controls.js` is the menus, effort and search, `settings.js`, `browser.js`
+- `scripts/window.cs` is the app window itself: a frameless window around WebView2, which is part of Windows 11
+- `python launch.pyw` runs it from this folder, `python scripts/build_exe.py` builds `dist/` (both need Python 3.12)
+- `python tests/run.py` runs the tests (no model or internet needed)
+- `%USERPROFILE%\Haze Code` has your models, sessions, logs and settings

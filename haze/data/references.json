@@ -1,0 +1,460 @@
+{
+ "ui": {
+  "title": "UI design references: real screens, flows, components, visual style",
+  "choose": "Need a whole screen from a real web/SaaS product -> ui/web-screens. A multi-step mobile or web flow -> ui/app-flows. Variations of one component -> ui/components. Mood, color, type or illustration style -> ui/visual-style.",
+  "entries": {
+   "web-screens": {
+    "site": "Refero",
+    "url": "https://refero.design/",
+    "has": "Tens of thousands of screenshots from shipped web and iOS products, tagged by page type, UI element and user flow.",
+    "best_for": "How real products lay out a specific screen: pricing, settings, onboarding, dashboards, tables, empty states, auth, checkout.",
+    "lookup": "web_search('site:refero.design <screen or pattern>'), or give the user the link to browse.",
+    "access": "JavaScript-only app: web_fetch on it returns almost nothing. Do not invent what it shows."
+   },
+   "app-flows": {
+    "site": "Mobbin",
+    "url": "https://mobbin.com/",
+    "has": "600,000+ screens from shipped iOS, Android and web apps, organised as apps, screens, flows, UI elements and animations.",
+    "best_for": "Multi-step flows (sign-up, onboarding, checkout, paywalls, KYC, settings) and how a named app solves them.",
+    "lookup": "web_search('site:mobbin.com <app or flow>') for public pages; otherwise give the user the link.",
+    "access": "Most content needs a free login (an MCP server exists on paid plans). Treat fetched pages as partial."
+   },
+   "components": {
+    "site": "Collect UI",
+    "url": "https://collectui.com/",
+    "has": "Daily UI challenge shots grouped by topic, one component or screen type per page.",
+    "best_for": "Quick visual variations of a single component: sign up, login, calculator, checkout, music player, settings, 404, pricing.",
+    "lookup": "Topic pages are https://collectui.com/challenges/<topic> (e.g. /challenges/sign-up, /challenges/calculator).",
+    "access": "Shots are designer concepts, not shipped products. Images load via JavaScript, so web_fetch returns little."
+   },
+   "visual-style": {
+    "site": "Dribbble",
+    "url": "https://dribbble.com/tags/ui",
+    "has": "Designer concept shots tagged by topic and style.",
+    "best_for": "Mood boards: color palettes, typography pairings, illustration and icon style, aesthetic direction.",
+    "lookup": "Tag pages https://dribbble.com/tags/<tag> (ui, dashboard, landing-page, mobile-app); search https://dribbble.com/search/<query>.",
+    "access": "Blocks automated fetches (HTTP 202). Give the user the link. Shots are often unbuildable; borrow style, not layout."
+   }
+  }
+ },
+ "effects": {
+  "title": "Named web animation & interaction effects with build recipes (92, whatthefrontend.com)",
+  "site": "https://www.whatthefrontend.com/effects/",
+  "reverse_lookup": "https://www.whatthefrontend.com/whats-that-effect-called/",
+  "groups": {
+   "text": {
+    "title": "Text & Typography",
+    "items": {
+     "staggered-text-reveal": {
+      "name": "Staggered text reveal",
+      "what": "Each word or character animates into view in sequence, with a slight delay — as if being unveiled."
+     },
+     "scramble-text": {
+      "name": "Scramble text / glitch type",
+      "what": "Characters rapidly cycle through random symbols before resolving into the final word."
+     },
+     "kinetic-typography": {
+      "name": "Kinetic typography",
+      "what": "Text that moves expressively — bouncing, stretching, or rotating with physical, emotional quality."
+     },
+     "marquee": {
+      "name": "Marquee / infinite ticker",
+      "what": "A row of text or logos that scrolls continuously in one direction, looping seamlessly forever."
+     },
+     "text-mask-reveal": {
+      "name": "Text mask reveal",
+      "what": "Text is revealed through a clipping mask — appearing as if sliding out from behind a surface."
+     },
+     "variable-font-animation": {
+      "name": "Variable font animation",
+      "what": "Animating the weight, width, or other axes of a variable font — making typography flex or morph."
+     },
+     "counting-number": {
+      "name": "Counting number",
+      "what": "A statistic counts up from zero to its final value when scrolled into view."
+     },
+     "gradient-text": {
+      "name": "Gradient text",
+      "what": "Text filled with a gradient instead of a solid color — often animated to shift or cycle through hues."
+     },
+     "typewriter": {
+      "name": "Typewriter effect",
+      "what": "Text appears character by character as if being typed in real time, with a blinking cursor."
+     },
+     "word-swap": {
+      "name": "Word swap",
+      "what": "One word in a headline cycles through a list of alternatives — fading or sliding between options."
+     },
+     "text-stroke-reveal": {
+      "name": "Text stroke reveal",
+      "what": "Outlined (stroked) text that fills in — transitioning from hollow letterforms to solid type."
+     },
+     "split-screen-type": {
+      "name": "Split-screen type",
+      "what": "Large typography split across two sides of the screen — each half contrasting in color or background."
+     }
+    }
+   },
+   "scroll": {
+    "title": "Scroll",
+    "items": {
+     "scroll-scrubbed": {
+      "name": "Scroll-scrubbed animation",
+      "what": "An animation whose progress is directly tied to scroll position — controlled frame-by-frame."
+     },
+     "parallax-depth": {
+      "name": "Parallax depth layers",
+      "what": "Different elements move at different speeds as you scroll — creating an illusion of depth."
+     },
+     "horizontal-scroll": {
+      "name": "Horizontal scroll section",
+      "what": "A section that scrolls horizontally while the user scrolls vertically."
+     },
+     "scroll-pinning": {
+      "name": "Scroll-driven pinning",
+      "what": "An element stays fixed on screen while the rest of the page scrolls past — usually while an animation plays."
+     },
+     "scroll-progress": {
+      "name": "Progress indicator",
+      "what": "A visual indicator that shows how far through the page the user has scrolled."
+     },
+     "scroll-velocity-skew": {
+      "name": "Scroll velocity skew",
+      "what": "Elements skew in the direction of scroll movement, then snap back — making the page feel elastic."
+     },
+     "sticky-storytelling": {
+      "name": "Sticky storytelling",
+      "what": "A narrative told through scroll — content changes in sync with scroll while layout stays fixed."
+     },
+     "scroll-snap": {
+      "name": "Scroll snap",
+      "what": "Scrolling snaps to defined positions — the page clicks to the next section."
+     },
+     "section-wipe": {
+      "name": "Section wipe transition",
+      "what": "One section slides over or wipes away the previous one as you scroll."
+     },
+     "parallax-hero": {
+      "name": "Parallax hero image",
+      "what": "The hero background image moves at a slower rate than the scroll — creating depth."
+     },
+     "video-scrub": {
+      "name": "Scroll-linked video",
+      "what": "A video whose playback is controlled by scroll position — frame-by-frame."
+     },
+     "infinite-scroll": {
+      "name": "Infinite scroll",
+      "what": "Content loads automatically as the user reaches the bottom — the feed appears to have no end."
+     },
+     "scroll-counter": {
+      "name": "Scroll-triggered counter",
+      "what": "A counting number animation that starts when the stat scrolls into view."
+     }
+    }
+   },
+   "cursor": {
+    "title": "Cursor & Pointer",
+    "items": {
+     "magnetic-cursor": {
+      "name": "Magnetic cursor",
+      "what": "The cursor is drawn toward interactive elements as it approaches — snapping as if magnetized."
+     },
+     "custom-cursor": {
+      "name": "Custom cursor",
+      "what": "The default OS cursor is hidden and replaced with a custom element that follows the mouse."
+     },
+     "cursor-trail": {
+      "name": "Cursor trail",
+      "what": "The cursor leaves a trail of elements — dots, sparks, or shapes that appear and fade as the mouse moves."
+     },
+     "cursor-distortion": {
+      "name": "Cursor distortion",
+      "what": "Moving the cursor warps or distorts elements nearby — usually images — as if a liquid force."
+     },
+     "hover-tilt": {
+      "name": "Hover tilt (3D card)",
+      "what": "An element rotates in 3D to follow the cursor — tilting as if it's a physical object."
+     },
+     "magnetic-button": {
+      "name": "Magnetic button",
+      "what": "A button that moves to follow the cursor as it hovers nearby — snapping back on leave."
+     },
+     "cursor-spotlight": {
+      "name": "Cursor spotlight",
+      "what": "A radial light effect that follows the cursor — illuminating content as if shining a torch."
+     },
+     "sticky-hover": {
+      "name": "Sticky hover",
+      "what": "An element sticks to the cursor on hover — following it around before snapping back."
+     },
+     "follow-cursor": {
+      "name": "Follow cursor element",
+      "what": "An element — image, label, or card — appears and follows the cursor when hovering over a trigger area."
+     },
+     "repel-hover": {
+      "name": "Repel on hover",
+      "what": "Elements scatter or move away from the cursor as it approaches — the opposite of magnetic."
+     }
+    }
+   },
+   "3d-webgl": {
+    "title": "3D & WebGL",
+    "items": {
+     "floating-3d": {
+      "name": "Floating 3D object",
+      "what": "A 3D mesh that floats in the hero — rotating slowly, reacting to cursor movement."
+     },
+     "shader-distortion": {
+      "name": "Shader distortion",
+      "what": "A GLSL shader applied to an image or mesh that warps, ripples, or distorts it."
+     },
+     "particle-system": {
+      "name": "Particle system",
+      "what": "Thousands of small points in space — forming shapes, flowing in fields, or reacting to interaction."
+     },
+     "3d-text": {
+      "name": "3D text",
+      "what": "Typography rendered in three dimensions — with depth, extrusion, lighting, and perspective."
+     },
+     "webgl-hover": {
+      "name": "WebGL image hover",
+      "what": "A hover effect on an image that uses a WebGL shader — stretching, rippling, or burning around the cursor."
+     },
+     "noise-terrain": {
+      "name": "Noise terrain",
+      "what": "A 3D mesh whose vertices are displaced by noise — creating an organic, undulating surface."
+     },
+     "fluid-simulation": {
+      "name": "Fluid simulation",
+      "what": "A real-time simulation of fluid dynamics — colors mixing, liquid flowing, reacting to interaction."
+     },
+     "3d-scroll": {
+      "name": "3D scroll scene",
+      "what": "A Three.js scene whose camera animates through a path driven by scroll position."
+     },
+     "holographic": {
+      "name": "Holographic material",
+      "what": "A material shader that mimics iridescent, holographic foil — shifting through rainbow colors."
+     },
+     "depth-map": {
+      "name": "Depth map parallax",
+      "what": "A 2D image given the illusion of depth by using a separate depth map — near elements move more."
+     },
+     "glitch-shader": {
+      "name": "Glitch shader",
+      "what": "A visual corruption effect — horizontal tears, color channel separation, digital artifacts."
+     },
+     "environment-mesh": {
+      "name": "Environment mapped mesh",
+      "what": "A 3D object that reflects its environment — reacting to surrounding colors and light sources."
+     }
+    }
+   },
+   "page-layout": {
+    "title": "Page & Layout",
+    "items": {
+     "page-transition": {
+      "name": "Page transition",
+      "what": "An animated transition between two pages — covering, wiping, fading, or morphing from route to route."
+     },
+     "smooth-scroll": {
+      "name": "Smooth scroll",
+      "what": "Native scroll is intercepted and replaced with buttery, inertia-based scrolling that feels expensive."
+     },
+     "grid-reveal": {
+      "name": "Grid reveal",
+      "what": "Grid items animate into view staggered — appearing one after another as the grid comes into view."
+     },
+     "staggered-entrance": {
+      "name": "Staggered card entrance",
+      "what": "Cards or list items animate into view with a cascade delay."
+     },
+     "flip-transition": {
+      "name": "FLIP transition",
+      "what": "Elements animate smoothly between different positions and sizes on the page — using the FLIP technique."
+     },
+     "clip-reveal": {
+      "name": "Clip-path reveal",
+      "what": "An element is revealed by animating a clip-path — content appears through an expanding shape."
+     },
+     "modal-entrance": {
+      "name": "Modal entrance",
+      "what": "The animation a modal uses to enter the screen — scaling in, fading up, sliding from an edge."
+     },
+     "drawer-slide": {
+      "name": "Drawer / panel slide",
+      "what": "A side panel that slides in from the edge of the screen — overlaying content rather than replacing it."
+     },
+     "elastic-layout": {
+      "name": "Elastic layout",
+      "what": "Layout elements that respond to resize or interaction with a spring-based elasticity."
+     },
+     "masonry-animation": {
+      "name": "Masonry animation",
+      "what": "A masonry grid where items animate into their calculated positions."
+     }
+    }
+   },
+   "hover-micro": {
+    "title": "Hover & Micro-interactions",
+    "items": {
+     "elastic-button": {
+      "name": "Elastic button",
+      "what": "A button that squishes and stretches on click — deforming with a spring physics response."
+     },
+     "hover-preview": {
+      "name": "Hover image preview",
+      "what": "Hover over a text link and a preview image appears — following the cursor or in a fixed position."
+     },
+     "underline-draw": {
+      "name": "Link underline draw",
+      "what": "A hover underline that draws itself from one end to the other rather than appearing instantly."
+     },
+     "button-morph": {
+      "name": "Button morph",
+      "what": "A button that changes shape, content, or form on interaction — morphing between states."
+     },
+     "image-distort-hover": {
+      "name": "Image distortion on hover",
+      "what": "Images warp, bend, or ripple when hovered — using WebGL or CSS filters."
+     },
+     "tooltip-anim": {
+      "name": "Tooltip animation",
+      "what": "Tooltips that animate in with character — spring into position or scale from the anchor point."
+     },
+     "toggle-switch": {
+      "name": "Toggle switch",
+      "what": "A toggle that animates its state change — the knob slides, the background transitions."
+     },
+     "border-draw": {
+      "name": "Border draw",
+      "what": "A border that draws itself around an element on hover — animating the stroke from a starting point."
+     },
+     "icon-anim": {
+      "name": "Icon animation",
+      "what": "Icons that animate on hover — morphing, rotating, bouncing, or switching state."
+     },
+     "color-shift": {
+      "name": "Color shift on hover",
+      "what": "Background or text color transitions smoothly on hover — often across bold color combinations."
+     },
+     "ripple": {
+      "name": "Ripple effect",
+      "what": "A click spawns a circular ripple that expands and fades from the click point."
+     },
+     "text-fill-hover": {
+      "name": "Text fill on hover",
+      "what": "Hovering over text gradually fills it with a new color — as if being painted from one direction."
+     }
+    }
+   },
+   "loading-state": {
+    "title": "Loading & State",
+    "items": {
+     "skeleton-loader": {
+      "name": "Skeleton loader",
+      "what": "Placeholder shapes that mimic the layout of loading content — showing structure before data arrives."
+     },
+     "progress-bar": {
+      "name": "Progress bar",
+      "what": "A bar that fills from left to right indicating completion progress."
+     },
+     "spinner": {
+      "name": "Spinner",
+      "what": "A rotating indicator signaling that something is loading or processing."
+     },
+     "preloader": {
+      "name": "Page preloader",
+      "what": "An intro screen that plays while the page assets load — often branded before content reveals."
+     },
+     "optimistic-ui": {
+      "name": "Optimistic UI",
+      "what": "The interface updates immediately on user action — assuming success — before the server response."
+     },
+     "shimmer": {
+      "name": "Skeleton shimmer",
+      "what": "A skeleton loader with an animated light sweep — a shimmer that passes across placeholder shapes."
+     },
+     "success-state": {
+      "name": "Success state animation",
+      "what": "An animation that confirms a successful action — a checkmark drawing itself, a celebration moment."
+     },
+     "error-shake": {
+      "name": "Error shake",
+      "what": "A form field or element shakes horizontally when validation fails — communicating error through motion."
+     }
+    }
+   },
+   "background": {
+    "title": "Background & Atmosphere",
+    "items": {
+     "gradient-mesh": {
+      "name": "Gradient mesh",
+      "what": "Multiple overlapping radial gradients that blend into an organic, painterly background."
+     },
+     "noise-texture": {
+      "name": "Noise texture",
+      "what": "A fine grain or noise texture overlaid on backgrounds — adding depth and analog feel."
+     },
+     "animated-gradient": {
+      "name": "Animated gradient",
+      "what": "A background gradient that shifts, rotates, or transitions between color states over time."
+     },
+     "particle-bg": {
+      "name": "Particle background",
+      "what": "A field of floating particles in the background — dots or points that drift slowly."
+     },
+     "grid-pattern": {
+      "name": "Grid / dot pattern",
+      "what": "A subtle repeating grid, dot matrix, or line pattern as a background texture."
+     },
+     "aurora": {
+      "name": "Aurora effect",
+      "what": "Softly animated, luminous blobs of color that shift like the northern lights."
+     },
+     "blob-morph": {
+      "name": "SVG blob morph",
+      "what": "Organic blob shapes that morph between forms — their edges shifting and flowing continuously."
+     },
+     "vignette": {
+      "name": "Vignette",
+      "what": "A darkened edge around the viewport — drawing the eye to the center and adding cinematic depth."
+     },
+     "scanlines": {
+      "name": "Scanline overlay",
+      "what": "Horizontal lines overlaid on content — evoking CRT monitors or retro aesthetics."
+     }
+    }
+   },
+   "video-media": {
+    "title": "Video & Media",
+    "items": {
+     "bg-video": {
+      "name": "Background video loop",
+      "what": "A muted video playing on loop behind content — adding motion and atmosphere to a hero section."
+     },
+     "video-scrub-scroll": {
+      "name": "Video scrub on scroll",
+      "what": "Video playback is controlled by scroll position frame by frame."
+     },
+     "image-sequence": {
+      "name": "Image sequence scroll",
+      "what": "A series of pre-rendered frames swapped in sequence as the user scrolls."
+     },
+     "lottie": {
+      "name": "Lottie animation",
+      "what": "A vector animation exported from After Effects and played in the browser — lightweight and scalable."
+     },
+     "canvas-drawing": {
+      "name": "Canvas drawing",
+      "what": "Real-time drawing or generative visuals rendered on an HTML canvas — procedural, infinite variation."
+     },
+     "svg-path-draw": {
+      "name": "SVG path draw",
+      "what": "An SVG path that draws itself — animating the stroke-dashoffset to reveal the line progressively."
+     }
+    }
+   }
+  }
+ }
+}
