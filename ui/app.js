@@ -30,7 +30,7 @@ async function api(path, body) {
 async function boot() {
   Art.start();
   S.data = await api("/api/state");
-  Art.motion(S.data.settings.motion);
+  Art.motion(S.data.settings.motion); applyLook();
   renderSessions(); renderEngine(); renderMachine();
   if (S.sid && S.data.sessions.some(s => s.id === S.sid)) await openSession(S.sid);
   else if (S.data.sessions.length) await openSession(S.data.sessions[0].id);
@@ -58,7 +58,7 @@ function connect() {
 }
 
 async function refreshState() {
-  S.data = await api("/api/state");
+  S.data = await api("/api/state"); withUnsaved(S.data.settings);
   renderSessions(); if (S.snap) renderTitle(); renderEngine(); renderMachine();
   refreshSettings();
 }
@@ -81,7 +81,7 @@ function onEvent(ev) {
     case "item_remove": { const x = S.items.get(ev.id); if (x) { x.el.remove(); S.items.delete(ev.id); } break; }
     case "delta": onDelta(ev); break;
     case "approval": addApproval(ev); break;
-    case "approval_done": { const a = S.approvals.get(ev.id); if (a) { a.remove(); S.approvals.delete(ev.id); } break; }
+    case "approval_done": { const a = S.approvals.get(ev.id); if (a) { a.remove(); S.approvals.delete(ev.id); sendState(); } break; }
     case "todo": renderPlan(ev.items, true); break;
     case "stats": showStats(ev); break;
     case "context": renderContext(ev); break;
@@ -187,7 +187,7 @@ function showEmpty() {
 function renderTitle() {
   const s = S.sid && S.data.sessions.find(x => x.id === S.sid);
   $("#title").textContent = s && s.title !== "New session" ? s.title : "";
-  $("#cwdText").textContent = S.snap ? S.snap.root : "No folder";
+  $("#cwdText").textContent = S.snap ? baseName(S.snap.root) : "No folder";
   $("#cwdBtn").title = S.snap ? S.snap.root + "\nClick to work in another folder" : "Choose a folder";
 }
 
@@ -199,7 +199,7 @@ const STARTERS = [
 function sessionIntro() {
   const m = currentModel(), warm = m && (m.provider === "api" || S.data.engine.state === "ready" && S.data.engine.model === m.id);
   const box = el("div", "session-intro"); box.dataset.intro = "1";
-  box.append(el("span", "beast"), el("h2", null, baseName(S.snap.root)),
+  box.append(el("span", "mark"), el("h2", null, baseName(S.snap.root)),
     el("p", null, !m ? "There's no model yet." : warm ? `${m.name} is ready.` : `${m.name} loads with your first message.`));
   if (!m) { const b = el("button", "btn primary", "Add a model"); b.onclick = () => openSettings("models"); box.append(b); $("#thread").append(box); return; }
   const list = el("div", "starters");
@@ -390,7 +390,15 @@ function onDelta(ev) {
   }, 80);
 }
 
+/* a question the model asked, once it is answered: until then its card is above the message box */
+function renderAsked(it) {
+  const d = el("div", "asked"); d.hidden = it.state === "running";
+  d.append(el("span", null, it.desc), el("b", it.ok === false || it.summary === "Skipped" ? "none" : "", it.summary || "Not answered"));
+  return d;
+}
+
 function renderTool(it, old) {
+  if (it.name === "ask_user" && it.desc) return renderAsked(it);
   const open = old && old.dataset.done ? old.classList.contains("open") : !!it.diff;   // show edits as they land
   const d = el("div", "tool" + (it.state === "running" ? " running" : it.ok === false ? " fail" : "") + (it.sub ? " sub" : "") + (open ? " open" : ""));
   if (it.state === "done") d.dataset.done = "1";
@@ -445,6 +453,7 @@ new ResizeObserver(() => {                              // the message box float
 /* ------------------------------------------------------------- approvals */
 function addApproval(a) {
   if (S.approvals.has(a.id)) return;
+  if (a.question) return addQuestion(a);
   const box = el("div", "approval");
   const isShell = a.name === "shell";          // a command is always shown whole, never cut to one line
   const what = el("div", "what"); what.append(el("b", null, a.name), el("span", null, isShell ? "wants to run" : a.desc));
@@ -463,13 +472,59 @@ function addApproval(a) {
   box.append(acts);
   S.approvals.set(a.id, box);
   $("#approvals").append(box);
-  allow.focus();
+  if (!midMessage()) allow.focus();
   scrollDown(true);
 }
+/* never take the keyboard away in the middle of a message: the next space would press the button */
+const midMessage = () => document.activeElement === input && !!input.value;
+
+/* A question from the model. A click answers it, and so does typing in the message box. */
+function addQuestion(a) {
+  const box = el("div", "approval question"), list = el("div", "options"), acts = el("div", "acts"), picked = new Set();
+  box.setAttribute("role", "group"); box.setAttribute("aria-label", a.question);
+  const reply = (decision, note) => { api(`/api/session/${S.sid}/approve`, { id: a.id, decision, note }).catch(e => setStatus(e.message)); input.focus(); };
+  box.answer = text => reply("answer", a.options.filter(o => picked.has(o)).map(o => o.label).concat(text || []).join("; "));
+  const done = el("button", "btn small primary", "Done"), skip = el("button", "btn small", "Skip");
+  done.disabled = true; done.onclick = () => box.answer(); skip.title = "Let it decide"; skip.onclick = () => reply("skip", "");
+  a.options.forEach((o, i) => {
+    const b = el("button"), words = el("span"); words.append(el("b", null, o.label));
+    if (o.about) words.append(el("small", null, o.about));
+    b.append(el("kbd", null, i + 1), words);
+    if (a.multiple) b.setAttribute("aria-pressed", "false");
+    b.onclick = () => {
+      if (!a.multiple) return reply("answer", o.label);
+      picked.has(o) ? picked.delete(o) : picked.add(o);
+      b.setAttribute("aria-pressed", picked.has(o)); done.disabled = !picked.size;
+    };
+    list.append(b);
+  });
+  box.onkeydown = e => {
+    const all = [...list.children], at = all.indexOf(document.activeElement), n = Number(e.key);
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && all.length) { e.preventDefault(); all[Math.max(0, Math.min(all.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)))].focus(); }
+    else if (n >= 1 && n <= all.length) { e.preventDefault(); all[n - 1].click(); }
+    else if (e.key.length === 1 && e.key !== " ") input.focus();                 // started typing an answer
+  };
+  acts.append(skip); if (a.multiple) acts.append(done);
+  box.append(el("p", null, a.question), list, acts);
+  S.approvals.set(a.id, box);
+  $("#approvals").append(box);
+  sendState();
+  if (!midMessage()) (list.firstChild || input).focus();
+  scrollDown(true);
+}
+const openQuestion = () => [...S.approvals.values()].find(b => b.answer);
 
 /* -------------------------------------------------------------- composer */
 const input = $("#input");
-function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 260) + "px"; }
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 260) + "px"; sendState(); }
+/* what the button does and what the empty box says */
+function sendState() {
+  const q = openQuestion(), stops = S.busy && !(q && input.value.trim()), btn = $("#sendBtn");
+  btn.textContent = stops ? "Stop" : "Send";
+  btn.classList.toggle("stop", !!stops);
+  input.placeholder = q ? "Type your own answer" : S.busy ? "Type ahead: it's sent when this finishes" : "Ask for a change, a fix or an explanation";
+}
 input.addEventListener("input", () => { autosize(); suggest(); });
 addEventListener("resize", autosize);      // the text wraps differently at the new width
 input.addEventListener("keydown", e => {
@@ -486,6 +541,8 @@ async function send() {
   const msg = { text, images: S.images.slice() };
   S.history.push(text); S.histIdx = -1;
   input.value = ""; autosize(); S.images = []; renderAttachments(); $("#suggest").hidden = true;
+  const q = openQuestion();
+  if (S.busy && q && text && !msg.images.length) return q.answer(text);
   if (S.busy) {                                        // the model is working: this goes out when it's done
     const q = S.queue[S.sid];
     S.queue[S.sid] = q ? { text: q.text + "\n" + text, images: q.images.concat(msg.images) } : msg;
@@ -536,11 +593,8 @@ addEventListener("focus", () => { document.title = "Haze Code"; });
 
 function setBusy(b) {
   if (b && !S.busy) S.started = Date.now();
-  S.busy = b;
-  const btn = $("#sendBtn");
-  btn.textContent = b ? "Stop" : "Send";
-  btn.classList.toggle("stop", b);
-  input.placeholder = b ? "Type ahead: it's sent when this finishes" : "Ask for a change, a fix or an explanation";
+  S.busy = b; Art.set({ think: b ? 1 : 0 });
+  sendState();
   setStatus(b ? "Working" : "");
   const it = S.data && S.data.sessions.find(s => s.id === S.sid); if (it) it.busy = b;
 }
@@ -564,7 +618,7 @@ function renderFigures() {
   f.parentElement.title = c ? `${c.used.toLocaleString()} of ${c.limit.toLocaleString()} tokens` : "";
 }
 
-$("#sendBtn").onclick = () => S.busy ? stop() : send();
+$("#sendBtn").onclick = () => $("#sendBtn").classList.contains("stop") ? stop() : send();
 
 /* attachments */
 function addImageFile(file) {
@@ -663,7 +717,7 @@ function renderEngine() {
   $("#engineLed").className = "led " + (m ? state : "");
   $("#engineState").textContent = !m ? "No model yet" : online ? (!m.has_key ? "Needs an API key" : m.on_this_pc ? "On this PC" : "Online") : words[state] || state;
   $("#engineName").textContent = m ? m.name : "Add a model";
-  $("#engineMeta").textContent = !m ? "" : online ? (m.on_this_pc ? m.service : `Your chats go to ${m.service}`)
+  $("#engineMeta").textContent = !m ? "" : online ? (m.on_this_pc ? m.service : `Your chats go to ${m.service === "Claude plan" ? "Anthropic" : m.service}`)
     : [m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");
   // with this much taken, part of the model has to run from normal RAM
   if (!online && state === "ready" && e.others_mib > 2600) $("#engineMeta").textContent = `Slower right now: other apps hold ${(e.others_mib / 1024).toFixed(1)} GB of the GPU. Close some and reload it.`;
@@ -713,6 +767,7 @@ document.addEventListener("keydown", e => {
   if (e.ctrlKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); $("#newSession").click(); }
   if (e.ctrlKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); toggleSearch(); }
   if (e.ctrlKey && e.key === ",") { e.preventDefault(); openSettings(); }
+  if (e.ctrlKey && "=+-0".includes(e.key)) { e.preventDefault(); resize(e.key === "0" ? 0 : e.key === "-" ? -1 : 1); }
   if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); nudgeEffort(e.key === "ArrowUp" ? 1 : -1); }
   if (e.key === "Escape" && S.busy && !e.defaultPrevented && !document.querySelector("dialog[open], :popover-open")) stop();
 });

@@ -13,11 +13,12 @@ import secrets
 import sys
 import threading
 import webbrowser
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import agent, browser, config, engine, keys, library, mcp, skills, sysinfo, tools, window
+from . import agent, browser, claude, config, engine, hooks, keys, library, mcp, skills, sysinfo, tools, window
 from .bus import bus
 
 TOKEN = secrets.token_urlsafe(24)
@@ -54,20 +55,24 @@ def state():
 def extras(root=""):
     """What the settings dialog shows besides the normal state."""
     saved = keys.names()
+    try:
+        mine, broken = hooks.configured(), ""
+    except ValueError as e:
+        mine, broken = [], str(e)
     return {
         "prompt": agent.SYSTEM, "placeholders": agent.PLACEHOLDERS,
         "providers": [{"id": k, "name": name, "base": base, "saved": k in saved, "local": "127.0.0.1" in base}
                       for k, (name, base, _) in library.PROVIDERS.items()],
         "mcp": mcp.status(),
         "skills": [{k: s[k] for k in ("name", "description", "where", "folder")} for s in skills.find(root)],
-        "home": str(config.HOME), "engine_build": engine.BUILD,
+        "hooks": mine, "hooks_error": broken,
         "engine_mb": 670 if len(engine.engine_files()) > 1 else 31,
     }
 
 
 def _check_settings(b: dict) -> dict:
     kinds = {"mode": str, "think": bool, "effort": str, "max_steps": int, "system_prompt": str, "instructions": str, "motion": bool,
-             "mcp_off": list, "skills_off": list, "model": str}
+             "theme": str, "font": str, "scale": int, "personality": str, "mcp_off": list, "skills_off": list, "model": str}
     out = {k: v for k, v in b.items() if k in kinds}
     for k, v in out.items():
         if type(v) is not kinds[k]:
@@ -76,6 +81,12 @@ def _check_settings(b: dict) -> dict:
         raise ValueError("bypass can only be switched on inside a session")
     if out.get("effort", "low") not in agent.EFFORT:
         raise ValueError("unknown effort level")
+    if out.get("personality", "default") not in agent.PERSONALITY:
+        raise ValueError("unknown personality")
+    if not re.fullmatch(r"[a-z-]{1,20}", out.get("theme", "dark")) or not re.fullmatch(r"[a-z-]{1,20}", out.get("font", "windows")):
+        raise ValueError("unknown theme or font")         # both end up in the page's HTML
+    if "scale" in out:
+        out["scale"] = max(50, min(out["scale"], 200))
     if "max_steps" in out:
         out["max_steps"] = max(5, min(out["max_steps"], 500))
     if out.get("system_prompt", "").strip() == agent.SYSTEM.strip():
@@ -122,7 +133,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             if self.headers.get("Host") not in ALLOWED_HOSTS:
                 return self._send(403, b"forbidden", "text/plain")
-            html = (config.UI / "index.html").read_text(encoding="utf-8").replace("__HAZE_TOKEN__", TOKEN)
+            s = config.load_settings()          # the look is in the page from the start, so nothing flashes
+            html = (config.UI / "index.html").read_text(encoding="utf-8").replace("__HAZE_TOKEN__", TOKEN).replace(
+                'data-theme="dark" data-font="dyslexic"', f'data-theme="{escape(str(s["theme"]))}" data-font="{escape(str(s["font"]))}"', 1)
             return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
         if u.path.startswith("/ui/"):
             f = (config.UI / u.path[4:]).resolve()
@@ -208,6 +221,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._mcp(parts[2], b))
         if parts[:2] == ["api", "skills"]:
             return self._json(self._skills(parts[2], b))
+        if path == "/api/hooks/save":
+            hooks.save(b)
+            return self._json({"hooks": hooks.configured()})
+        if path == "/api/hooks/delete":
+            hooks.delete(b["id"])
+            return self._json({"hooks": hooks.configured()})
         if path == "/api/browser":
             browser.reply(b["id"], b.get("result"), b.get("error"))
             return self._json({"ok": True})
@@ -295,6 +314,9 @@ class Handler(BaseHTTPRequestHandler):
             return {"model": library.hf_download(b["repo"], b["file"])["id"]}
         if action == "connect":
             return {"models": library.api_models(b["provider"], b.get("base", ""), b.get("key", ""))}
+        if action == "claude-token":
+            claude.make_token()
+            return {"ok": True}
         if action == "add-api":
             return {"model": library.add_api(b["provider"], b["model"], b.get("base", ""))["id"]}
         if action == "change":

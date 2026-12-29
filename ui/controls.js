@@ -5,7 +5,7 @@ const host = window.chrome && window.chrome.webview;             // only inside 
 /* one setting for this session, or the default for new ones when none is open */
 async function setSetting(change) {
   if (S.snap) S.snap = await api(`/api/session/${S.sid}/settings`, change);
-  else S.data.settings = await api("/api/settings", change);
+  else await save(change);
   renderControls();
 }
 const setting = k => S.snap ? S.snap[k] : S.data.settings[k];
@@ -182,6 +182,7 @@ function commands() {
     ["Settings", "Ctrl ,", () => openSettings()],
     ["Models and API keys", "", () => openSettings("models")],
     ["System prompt", "", () => openSettings("instructions")],
+    ["Hooks", "", () => openSettings("hooks")],
     ["Browser", "", () => showTab("browser")],
     ["Console", "", () => showTab("console")],
     ["Show the plan", "", () => showTab("plan")],

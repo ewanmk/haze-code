@@ -452,6 +452,35 @@ def focus_chunks(text: str, focus: str, budget: int) -> str:
     return "\n\n[...]\n\n".join(chunks[i] for i in sorted(keep))
 
 
+def find_text(text: str, what: str, budget: int, page: int) -> tuple[int, str]:
+    """(how often `what` is in the text, each place with the lines around it). `page` is the page size, to say where each one is."""
+    lines, at, hits, blocks = text.split("\n"), 0, 0, []
+    rx = re.compile(r"\s+".join(map(re.escape, what.split())) or r"(?!)", re.I)
+    full = [(i, l) for i, l in enumerate(lines) if l.strip()]
+    starts = [0]
+    for l in lines:
+        starts.append(starts[-1] + len(l) + 1)
+    for n, (i, line) in enumerate(full):
+        found = list(rx.finditer(line))
+        if not found:
+            continue
+        hits += len(found)
+        a, b = max(0, found[0].start() - 400), found[-1].end() + 400
+        blocks.append((n, starts[i] + found[0].start(), ("..." if a else "") + line[a:min(b, a + 1500)] + ("..." if b < len(line) else "")))
+    out, last = [], -9
+    for n, where, line in blocks:
+        near = lambda k: full[k][1][:200] + ("..." if len(full[k][1]) > 200 else "") if 0 <= k < len(full) else ""       # noqa: E731
+        fresh = n > last + 1
+        piece = (f"\n[page {where // page + 1}]\n{near(n - 1)}\n" if fresh else "") + line + "\n"
+        after = "" if any(m == n + 1 for m, _, _ in blocks) else near(n + 1) + "\n"
+        if at + len(piece) + len(after) > budget:
+            out.append(f"\n[... more places further down, from page {where // page + 1} on]")
+            break
+        out.append(piece + after)
+        at, last = at + len(piece) + len(after), n
+    return hits, "".join(out).strip()
+
+
 def _terms(focus: str) -> set[str]:
     """Words to look for, without endings, so "installing" also finds "install"."""
     return {re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 5 else w for w in re.findall(r"[^\W_]{3,}|\w+_\w+", focus.lower())

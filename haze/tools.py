@@ -3,6 +3,7 @@ import base64
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -55,15 +57,23 @@ def resolve(ctx, p: str) -> Path:
     if not p:
         raise ToolError("path is required")
     p = os.path.expandvars(os.path.expanduser(p.strip().strip('"')))
-    path = Path(p)
-    if not path.is_absolute():
-        path = Path(ctx.cwd) / path
+    path = Path(ctx.session.root) / p           # an absolute p stays as it is
+    if not path.exists() and (Path(ctx.cwd) / p).exists():
+        path = Path(ctx.cwd) / p                # meant from the folder the shell is in
     return path.resolve()
+
+
+def is_haze_file(ctx, p: str) -> bool:
+    """Whether a path leads into Haze Code's own folder. Files there decide what runs without asking: hooks and MCP servers."""
+    try:
+        return any(f.exists() and os.path.samefile(f, config.HOME) for f in resolve(ctx, p).parents)
+    except (OSError, ValueError):
+        return True
 
 
 def rel(ctx, path: Path) -> str:
     try:
-        return str(path.relative_to(ctx.cwd))
+        return str(path.relative_to(ctx.session.root))
     except ValueError:
         return str(path)
 
@@ -135,14 +145,15 @@ def read_file(ctx, path, offset=1, limit=250):
     text, _ = read_text(p)
     lines = text.splitlines()
     offset = max(1, int(offset or 1))
-    limit = max(1, min(int(limit or 250), 600))
+    roomy = ctx.session.ctx_limit() >= 100_000               # a big context can take a big file in one go
+    limit = max(1, min(int(limit or 250), 2000 if roomy else 600))
     chunk = lines[offset - 1: offset - 1 + limit]
     width = len(str(offset + len(chunk)))
     shown, used = [], 0
     for i, l in enumerate(chunk, offset):
         row = f"{i:>{width}}| {l[:400]}{' [line cut]' if len(l) > 400 else ''}"
         used += len(row) + 1
-        if used > MAX_RESULT - 300:      # stop on a whole line, so the header below stays true
+        if used > MAX_RESULT * (4 if roomy and limit > 600 else 1) - 300:      # stop on a whole line, so the header below stays true
             break
         shown.append(row)
     body = "\n".join(shown)
@@ -173,7 +184,7 @@ def overview(root: str, limit=40) -> str:
 
 
 def list_dir(ctx, path="", depth=2):
-    p = resolve(ctx, path) if path else Path(ctx.cwd)
+    p = resolve(ctx, path or ".")
     if not p.is_dir():
         raise ToolError(f"{rel(ctx, p)} is not a folder.")
     rows, left = [], 0
@@ -197,7 +208,7 @@ def list_dir(ctx, path="", depth=2):
                 show(c, level + 1)
     depth = max(1, min(int(depth or 2), 5))
     show(p, 0)
-    name = rel(ctx, p) if p != Path(ctx.cwd) else "."
+    name = rel(ctx, p)
     if not rows:
         return Result(f"{p} is empty. {overview(str(p)).partition('say so.')[2].strip()}", f"{name} · empty")
     return Result(f"{p}\n" + "\n".join(rows) + (f"\n[{left} more; list a subfolder]" if left else ""), f"{name} · {len(rows)} entries")
@@ -211,15 +222,19 @@ def _check_fresh(ctx, p: Path):
         raise ToolError(f"{rel(ctx, p)} changed since you read it. Read it again first.")
 
 
+def fingerprint(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _undo(path: Path, before: bytes | None) -> dict:
     return {"path": str(path), "before": None if before is None else base64.b64encode(before).decode(),
-            "after": hashlib.sha256(path.read_bytes()).hexdigest()}
+            "after": fingerprint(path)}
 
 
 def undo_edit(undo: dict) -> str:
     """Put a file back to how it was before one edit. Refuses if anything changed it since."""
     p = Path(undo["path"])
-    if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != undo["after"]:
+    if not p.is_file() or fingerprint(p) != undo["after"]:
         raise ToolError(f"{p.name} has changed since this edit. Undo the newer edits to it first.")
     if undo["before"] is None:
         p.unlink()
@@ -252,32 +267,132 @@ def write_file(ctx, path, content):
     return Result(f"{'Overwrote' if existed else 'Created'} {rel(ctx, p)} ({size}).", f"{rel(ctx, p)} · {size}", diff=diff, undo=_undo(p, before))
 
 
-def _find_loosely(src: str, old: str):
-    """The one block whose lines equal `old` apart from trailing spaces, or apart from being indented by a
-    different amount. Returns (start, end, how to re-indent the replacement), else None."""
-    want = [l.rstrip() for l in old.strip("\n").split("\n")]
-    if not any(want):
+_TYPED = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": "'", "\u201d": "'", '"': "'", "\u2013": "-", "\u2014": "-"})
+
+
+def _plain(line: str) -> str:
+    """A line without what an edit may get wrong: its indent, runs of spaces, and which quotes and dashes it uses."""
+    return re.sub(r"\s+", " ", line.strip().translate(_TYPED))
+
+
+def _indent(line: str) -> str:
+    return line[:len(line) - len(line.lstrip())]
+
+
+def _depth(line: str) -> int:
+    return len(_indent(line).expandtabs(4))
+
+
+def _file_step(src: str) -> int:
+    """How much deeper one level is in this file: the most common step from a line to the next deeper one."""
+    deep = [_depth(l) for l in src.split("\n") if l.strip()]
+    steps = Counter(b - a for a, b in zip(deep, deep[1:]) if b > a)
+    return steps.most_common(1)[0][0] if steps else 4
+
+
+def _refit(src: str, block: list[str], want: list[str], new: str) -> str | None:
+    """`new`, indented the way the file is. Lines the edit doesn't change stay exactly as they are in the file.
+    None if the blocks are nested differently, or if it isn't certain how deep each new line belongs."""
+    there, asked, lines = [_depth(l) for l in block], [_depth(l) for l in want], new.split("\n")
+    depth = {n: _depth(l) for n, l in enumerate(lines) if l.strip()}
+    if asked != there and depth:
+        step, unit = (math.gcd(*(d - ds[0] for d in ds)) for ds in (there, asked))
+        if bool(step) != bool(unit) or any((t - there[0]) * unit != (a - asked[0]) * step for t, a in zip(there, asked)):
+            return None
+        # Is the new text indented like old_string, or already like the file? The lines that stay show it, or else its first line.
+        kept = [(d, [(a, t) for w, a, t in zip(want, asked, there) if _plain(w) == _plain(lines[n])]) for n, d in depth.items()]
+        for spots in [k for k in kept if k[1]], [(depth[min(depth)], [(asked[0], there[0])])]:
+            like_old = all(any(d == a for a, _ in s) for d, s in spots)
+            like_file = all(any(d == t for _, t in s) for d, s in spots)
+            if spots and (like_old or like_file):
+                break
+        moves = {d - asked[0] for d in depth.values()}
+        size = math.gcd(*moves)
+        if like_old and like_file and unit:             # both, so the size of its steps decides
+            like_old, like_file = size == unit, size == step
+        if like_old == like_file and (size or not like_old):
+            return None
+        if like_old:
+            if not unit and size:                       # one level deep, so old_string doesn't show how big its steps are
+                step = _file_step(src)
+                unit = step if size == step else size
+                if unit != step and asked[0] * step != there[0] * unit:
+                    return None
+            if any(m * step % (unit or 1) for m in moves):
+                return None
+            depth = {n: there[0] + (d - asked[0]) * step // (unit or 1) for n, d in depth.items()}
+            if min(depth.values()) < 0:
+                return None
+    tabs = src.count("\n\t") > src.count("\n  ")
+    same = {(_plain(l), t): l for l, t in zip(block, there)}
+    for n, d in depth.items():
+        if (_plain(lines[n]), d) in same:
+            lines[n] = same[_plain(lines[n]), d]
+        elif d != _depth(lines[n]) or tabs != ("\t" in _indent(lines[n])):
+            lines[n] = ("\t" * (d // 4) + " " * (d % 4) if tabs else " " * d) + lines[n].lstrip()
+    return "\n".join(lines)
+
+
+def _find_lines(src: str, old: str, new: str):
+    """The one block with the same lines as `old`, apart from blank lines, indentation, spacing and quotes.
+    Returns (start, end, the replacement made to fit), else None."""
+    want, lines = [l for l in old.split("\n") if l.strip()], src.split("\n")
+    full = [i for i, l in enumerate(lines) if l.strip()]
+    if not want:
         return None
-    lines = src.split("\n")
-    have = [l.rstrip() for l in lines]
-    first = next(n for n, l in enumerate(want) if l)
-    lead = want[first][:len(want[first]) - len(want[first].lstrip())]
-    hits = [(i, lead) for i in range(len(have) - len(want) + 1) if have[i:i + len(want)] == want]
-    if not hits:
-        for i in range(len(have) - len(want) + 1):
-            line = have[i + first]
-            if line.lstrip() != want[first].lstrip():
-                continue
-            real = line[:len(line) - len(line.lstrip())]
-            if all(h == (real + w[len(lead):] if w.startswith(lead) else w) for h, w in zip(have[i:i + len(want)], want)):
-                hits.append((i, real))
-    if len(hits) != 1:
-        return None
-    i, real = hits[0]
-    start = sum(len(l) + 1 for l in lines[:i])
-    end = start + len("\n".join(lines[i:i + len(want)]))
-    end += 1 if old.endswith("\n") and end < len(src) else 0
-    return start, end, lambda text: "\n".join(real + l[len(lead):] if l.strip() and l.startswith(lead) else l for l in text.split("\n"))
+    for key in (str.rstrip, str.strip, _plain):                 # the closest kind of match wins
+        have, goal = [key(lines[i]) for i in full], [key(l) for l in want]
+        hits = [k for k in range(len(full) - len(want) + 1) if have[k] == goal[0] and have[k:k + len(want)] == goal]
+        if hits:
+            break
+    while old[:1] == new[:1] == "\n":
+        old, new = old[1:], new[1:]
+    while old[-1:] == new[-1:] == "\n":
+        old, new = old[:-1], new[:-1]
+    found = []
+    for k in hits:
+        block, goal, text = [lines[i] for i in full[k:k + len(want)]], want, new
+        start = sum(len(l) + 1 for l in lines[:full[k]])
+        end = start + len("\n".join(lines[full[k]:full[k + len(want) - 1] + 1]))
+        if len(want) > 1 and _indent(block[0]) and not _indent(want[0]) and [_depth(l) for l in want[1:]] == [_depth(l) for l in block[1:]]:
+            goal = [_indent(block[0]) + want[0]] + want[1:]         # only the first line came without its indent
+            if new.strip() and new[0] not in " \t\n":
+                top = _plain(new.split("\n")[0])
+                text = _indent(next((b for w, b in zip(want, block) if _plain(w) == top), block[0])) + new
+        text = _refit(src, block, goal, text)
+        if text is not None and text != src[start:end]:
+            found.append((start, end + (old[-1:] == "\n" and end < len(src)), text))
+    return found[0] if len(found) == 1 == len(hits) else None
+
+
+def _find_part(src: str, old: str, new: str):
+    """The one place that reads like `old`, which may start and end in the middle of a line. Only spacing inside a line
+    and the kind of quotes and dashes may differ."""
+    def piece(m):
+        t = m.group()
+        if t[0] == "\n" or not m.string[:m.start()]:
+            return r"[ \t]*" * (t[0] == "\n") + re.escape(t)     # line breaks and the indent after them have to be right
+        if t[0].isalnum() or t[0] not in " \t\u00a0-" and t.translate(_TYPED) == t and t != "'":
+            return re.escape(t)
+        return r"[ \t\u00a0]+" if t.isspace() else "['\"\u2018\u2019\u201c\u201d]" if t.translate(_TYPED) == "'" else "[-\u2013\u2014]"
+    rx = re.sub(r"(?s)\n\s*|[ \t\u00a0]+|['\"\u2018\u2019\u201c\u201d]|[-\u2013\u2014]|[^\s'\"\u2018\u2019\u201c\u201d\u2013\u2014-]+", piece, old)
+    hits = list(re.finditer(rx, src)) if old.strip() else []
+    return (hits[0].start(), hits[0].end(), new) if len(hits) == 1 else None
+
+
+def _closest(src: str, old: str) -> str:
+    """The part of the file most like `old`, numbered, so that the next try can copy it without another read."""
+    lines, want = src.splitlines(), [_plain(l) for l in old.strip().splitlines()][:30]
+    if not want or not lines or len(lines) > 20_000:
+        return ""
+    have = [_plain(l) for l in lines]
+    near = {w: {c: difflib.SequenceMatcher(None, w, c).ratio() for c in difflib.get_close_matches(w, set(have) - {""}, 3, 0.6)} for w in set(want) if w}
+    score = lambda i: sum(near.get(w, {}).get(have[i + n], 0) for n, w in enumerate(want) if i + n < len(have))     # noqa: E731
+    best = max(range(len(lines)), key=score)
+    if not score(best):
+        return ""
+    return " The closest place reads:\n" + "\n".join(f"{i}| {lines[i - 1][:300]}" for i in range(
+        max(1, best), min(len(lines), best + len(want) + 2) + 1)) + "\nCopy the text exactly."
 
 
 def _unnumbered(text: str) -> str:
@@ -315,18 +430,11 @@ def apply_edits(src: str, edits: list[dict]) -> tuple[str, int, list[str]]:
         if count:
             src, made = src.replace(old, new), made + count
         else:
-            spot = _find_loosely(src, old)
+            spot = _find_lines(src, old, new) or _find_part(src, old, new)
             if not spot:
-                lines, first = src.splitlines(), old.strip().splitlines()[0] if old.strip() else ""
-                near = difflib.get_close_matches(first, lines, 1, 0.6)
-                hint = ""
-                if near:
-                    ln = lines.index(near[0]) + 1
-                    hint = " The closest place reads:\n" + "\n".join(
-                        f"{i}| {lines[i - 1][:200]}" for i in range(max(1, ln - 1), min(len(lines), ln + 5) + 1)) + "\nCopy the text exactly."
-                raise ToolError(f"{which}old_string was not found.{nothing}{hint}")
-            new = spot[2](new)
-            src, made = src[:spot[0]] + new + src[spot[1]:], made + 1
+                raise ToolError(f"{which}old_string was not found.{nothing}{_closest(src, old)}")
+            start, end, new = spot
+            src, made = src[:start] + new + src[end:], made + 1
         pieces.append(new)
     return src, made, pieces
 
@@ -365,13 +473,38 @@ def edit_file(ctx, path, old_string=None, new_string=None, replace_all=False, ed
     return Result(msg, f"{rel(ctx, p)} · +{added} -{removed}", diff=diff, undo=_undo(p, before))
 
 
-def make_diff(a: str, b: str, name: str) -> str:
+def make_diff(a: str, b: str, name: str, other="") -> str:
+    name, other = name.replace("\\", "/"), (other or name).replace("\\", "/")
     d = difflib.unified_diff(a.replace("\r\n", "\n").splitlines(), b.replace("\r\n", "\n").splitlines(),
-                             f"a/{name}", f"b/{name}", n=2, lineterm="")
+                             f"a/{name}", f"b/{other}", n=2, lineterm="")
     lines = list(d)
     if len(lines) > 400:
         lines = lines[:400] + [f"... {len(lines) - 400} more diff lines"]
     return "\n".join(lines)
+
+
+def diff(ctx, path="", other=""):
+    """What this session changed, or how two files differ."""
+    if other:
+        if not path:
+            raise ToolError("Give both files: path and other.")
+        a, b = resolve(ctx, path), resolve(ctx, other)
+        for p in (a, b):
+            if not p.is_file() or _is_binary(p):
+                raise ToolError(f"{rel(ctx, p)} is not a text file.")
+        text = make_diff(read_text(a)[0], read_text(b)[0], rel(ctx, a), rel(ctx, b))
+        return Result(clip(text) if text else "The two files are the same.", f"{a.name} · {b.name}", diff=text)
+    first = ctx.session.originals()
+    if path:
+        first = {k: v for k, v in first.items() if k.lower() == str(resolve(ctx, path)).lower()}
+    parts = []
+    for p, before in first.items():
+        old = base64.b64decode(before).decode("utf-8-sig", "replace") if before is not None else ""
+        parts.append(make_diff(old, read_text(Path(p))[0] if Path(p).is_file() else "", rel(ctx, Path(p))))
+    text = "\n".join(x for x in parts if x)
+    if not text:
+        return Result("No changes: nothing you edited in this session is different now. For changes by commands or the user, try git diff.", "no changes")
+    return Result(clip(text), f"{len(parts)} file{'s' * (len(parts) != 1)} changed", diff=text)
 
 
 def _glob_regex(pattern: str):
@@ -421,7 +554,7 @@ SKIP_NOTE = "Skipped: hidden, dependency and build folders (node_modules, dist, 
 
 
 def glob_files(ctx, pattern, path=""):
-    root = resolve(ctx, path) if path else Path(ctx.cwd)
+    root = resolve(ctx, path or ".")
     if not root.is_dir():
         raise ToolError(f"{rel(ctx, root)} is not a folder.")
     rx = _glob_regex(pattern)
@@ -444,7 +577,7 @@ def glob_files(ctx, pattern, path=""):
 
 
 def grep(ctx, pattern, path="", glob="", ignore_case=False, files_only=False):
-    root = resolve(ctx, path) if path else Path(ctx.cwd)
+    root = resolve(ctx, path or ".")
     if not root.exists():
         raise ToolError(f"{rel(ctx, root)} does not exist.")
     out = []
@@ -513,15 +646,35 @@ def _shell_exe():
     return "pwsh" if shutil.which("pwsh") else "powershell"
 
 
-def shell(ctx, command, timeout=120, background=False):
-    timeout = max(5, min(int(timeout or 120), 600))
+def _find_bash() -> str:
+    """Git for Windows brings a bash with the usual Linux commands. (The bash in System32 is WSL, another machine.)"""
+    git = shutil.which("git")
+    spots = [Path(git).resolve().parents[n] / "bin" / "bash.exe" for n in (1, 2) if len(Path(git).resolve().parents) > n] if git else []
+    spots += [Path(os.environ.get(v, "")) / "Git" / "bin" / "bash.exe" for v in ("ProgramFiles", "LOCALAPPDATA") if os.environ.get(v)]
+    return next((str(p) for p in spots if p.is_file()), "")
+
+
+BASH = _find_bash()
+
+
+def _inside(path: str, folder: str) -> bool:
+    return Path(path).resolve().is_relative_to(Path(folder).resolve())
+
+
+def shell(ctx, command, timeout=120, background=False, bash=False):
+    timeout = max(1, min(int(timeout or 120), 600))
+    if bash and not BASH:
+        raise ToolError("There is no bash on this PC. Use PowerShell.")
     cwd = ctx.cwd.replace("'", "''")
-    script = ("$ProgressPreference='SilentlyContinue';"
+    # In a function, so that an error message names "shell" instead of quoting this whole script. The command starts on line 2.
+    script = (f"function shell {{\n{command}\n;$__ok=$?}}\n"
+              "$ProgressPreference='SilentlyContinue';$__ok=$true;"
               "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;"
-              f"Set-Location -LiteralPath '{cwd}';\n{command}\n"
+              f"Set-Location -LiteralPath '{cwd}'\n"
+              ". shell\n"
               # exit code of the last statement; 5.1 flags any native stderr as failure, so check for that
-              f";$__ok=$?;$__c=if($__ok){{0}}elseif($LASTEXITCODE){{$LASTEXITCODE}}"
-              f"elseif($Error.Count -and $Error[0].FullyQualifiedErrorId -like 'NativeCommandError*'){{0}}else{{1}};"
+              "$__c=if($__ok){0}elseif($LASTEXITCODE){$LASTEXITCODE}"
+              "elseif($Error.Count -and $Error[0].FullyQualifiedErrorId -like 'NativeCommandError*'){0}else{1};"
               f"Write-Output \"`n{END}$__c|$((Get-Location).Path)\"")
     args = [_shell_exe(), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned"]
     if len(script) < 24_000:
@@ -530,22 +683,30 @@ def shell(ctx, command, timeout=120, background=False):
         f = config.CACHE / f"cmd-{hashlib.sha256(script.encode()).hexdigest()[:12]}.ps1"
         f.write_text(script, encoding="utf-8-sig")
         args += ["-File", str(f)]
+    if bash:
+        script = f"{command}\n__c=$?; echo; echo \"{END}$__c|$(pwd -W)\""
+        args = [BASH, "-c", script]
+        if len(script) >= 24_000:
+            f = config.CACHE / f"cmd-{hashlib.sha256(script.encode()).hexdigest()[:12]}.sh"
+            f.write_text(script, encoding="utf-8", newline="\n")
+            args = [BASH, str(f)]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", **ctx.env}       # Python would print in the old Windows code page, and fail at an emoji
     if background:
         jid = uuid.uuid4().hex[:4]
         log = config.LOGS / f"bg-{jid}.log"
         with open(log, "w", encoding="utf-8") as fh:
             p = subprocess.Popen(args, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 creationflags=NO_WINDOW, cwd=ctx.cwd)
-        _jobs[jid] = {"proc": p, "log": log, "command": command, "read": 0}
+                                 creationflags=NO_WINDOW, cwd=ctx.cwd, env=env)
+        _jobs[jid] = {"proc": p, "log": log, "command": command, "read": 0, "session": ctx.session.id}
         ctx.emit("console", {"text": f"[background job {jid}] {command}\n"})
         out, state = _job_news(jid, 2.5)
         return Result(f"Started background job {jid} ({state}). First output:\n{clip(out, 3000) or '(none yet)'}\n"
                       f"Read more later with job(id=\"{jid}\"), stop it with job(id=\"{jid}\", action=\"stop\").",
                       f"job {jid} · {command.strip().splitlines()[0][:60]}")
     p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         creationflags=NO_WINDOW, cwd=ctx.cwd)
+                         creationflags=NO_WINDOW, cwd=ctx.cwd, env=env)
     ctx.running.append(p)
-    ctx.emit("console", {"text": f"\n{_prompt_label(ctx)} {command}\n", "cmd": True})
+    ctx.emit("console", {"text": f"\n{'$' if bash else _prompt_label(ctx)} {command}\n", "cmd": True})
     lines, code, newcwd, timed_out = [], None, None, False
 
     def reader():
@@ -578,27 +739,38 @@ def shell(ctx, command, timeout=120, background=False):
         p.stdout.close()
     if p in ctx.running:
         ctx.running.remove(p)
-    if newcwd and os.path.isdir(newcwd) and newcwd != ctx.cwd:
-        ctx.cwd = newcwd
+    newcwd = os.path.normpath(newcwd) if newcwd else ""
+    moved = ""
+    if newcwd and os.path.isdir(newcwd) and newcwd.lower() != ctx.cwd.lower():
+        root = ctx.session.root
+        home = root if _inside(ctx.cwd, root) else ctx.cwd      # the user can choose a folder elsewhere with /cwd
+        ctx.cwd = newcwd if _inside(newcwd, root) or _inside(newcwd, home) else home
+        moved = (f"\n[The next command starts in {'the project folder' if ctx.cwd.lower() == root.lower() else ctx.cwd}"
+                 + ("" if ctx.cwd == newcwd else f" again, not in {newcwd}") + "]")
     out = "".join(lines).strip("\n")
     if code is None:
         code = p.returncode if p.returncode is not None else -1
     status = f"exit {code}" + (f", timed out after {timeout}s (use background=true for servers/watchers)" if timed_out else "")
     ctx.emit("console", {"text": f"[{status}]\n", "status": True})
     body = clip(out, what="command output") if out else "(no output)"
-    return Result(f"{body}\n[{status}]", f"{command.strip().splitlines()[0][:80]} · {status}", display=out or "(no output)",
+    return Result(f"{body}\n[{status}]{moved}", f"{command.strip().splitlines()[0][:80]} · {status}", display=out or "(no output)",
                   ok=(code == 0 and not timed_out))
 
 
-def _job_news(jid, wait=0.0) -> tuple[str, str]:
-    """(output the model hasn't seen yet, "running" or "exit N"). Waits up to `wait` seconds for some to arrive."""
+def session_jobs(sid: str) -> dict[str, str]:
+    """The background jobs a session started that are still running."""
+    return {k: j["command"].strip().splitlines()[0][:100] for k, j in _jobs.items() if j["session"] == sid and j["proc"].poll() is None}
+
+
+def _job_news(jid, wait=0.0, until="") -> tuple[str, str]:
+    """(output the model hasn't seen yet, "running" or "exit N"). Waits up to `wait` seconds for some to arrive, or for `until`."""
     j, end = _jobs[jid], time.time() + wait
     while True:
         done = j["proc"].poll()
         with open(j["log"], "rb") as f:
             f.seek(j["read"])
             raw = f.read()
-        if raw.strip() or done is not None or time.time() > end:
+        if (until.lower() in raw.decode("utf-8", "replace").lower() if until else raw.strip()) or done is not None or time.time() > end:
             break
         time.sleep(0.2)
     if done is None:
@@ -611,18 +783,18 @@ def _job_news(jid, wait=0.0) -> tuple[str, str]:
     return text.strip("\r\n"), "running" if done is None else f"exit {j.get('code', done)}"
 
 
-def job(ctx, id="", action="read", wait=0):
+def job(ctx, id="", action="read", wait=0, until=""):
     if not id:
         rows = [f"{k}  {'running' if j['proc'].poll() is None else 'finished'}  {j['command'].strip().splitlines()[0][:100]}"
                 for k, j in _jobs.items()]
         return Result("\n".join(rows) or "No background jobs.", f"{len(rows)} jobs")
     if id not in _jobs:
-        raise ToolError(f"No job {id!r}. Jobs: {', '.join(_jobs) or 'none'}.")
+        raise ToolError(f"No job {id!r}. Jobs: {', '.join(_jobs) or 'none'}. They keep running between messages, but stop when Haze Code closes.")
     if action == "stop":
         kill_tree(_jobs[id]["proc"].pid)
         out, _ = _job_news(id, 1)
         return Result(f"Stopped job {id}." + (f" Last output:\n{clip(out, 3000)}" if out else ""), f"{id} · stopped")
-    out, state = _job_news(id, max(0, min(float(wait or 0), 60)))
+    out, state = _job_news(id, max(0, min(float(wait or (60 if until else 0)), 60)), until)
     return Result(f"[job {id}: {state}]\n{clip(out, what='output') or '(no new output)'}", f"{id} · {state}", ok=state in ("running", "exit 0"))
 
 
@@ -659,7 +831,7 @@ def web_search(ctx, query, also=None, recent="", site=""):
                   f"{query} · {len(res)} results")
 
 
-def web_fetch(ctx, url, focus="", page=1):
+def web_fetch(ctx, url, focus="", page=1, find=""):
     if not re.match(r"https?://", url or ""):
         raise ToolError("url must start with http:// or https://")
     doc = ctx.page_cache.get(url)
@@ -678,10 +850,14 @@ def web_fetch(ctx, url, focus="", page=1):
         why = "(almost no text: the page is probably built by JavaScript" + (
             ". Open it with the browser tool instead)" if browser.available() else ")")
         return Result(f"{title}\n{url}\n\n{text}\n{why}", f"{url} · empty")
+    if find:
+        count, places = web.find_text(text, find, budget, budget)
+        return Result(f"{title}\n{doc['url']}\n" + (f"[{find!r} is on the page {count} time{'s' * (count != 1)}; page=N reads everything around one]\n\n{places}"
+                      if count else f"{find!r} isn't on the page ({len(text):,} characters). Try a shorter piece of it, or focus."), f"{url} · {count} found")
     links = web.pick_links(doc.get("links") or [], focus)
     body = web.focus_chunks(text, focus, budget) if focus and len(text) > budget else ""
     if body:
-        note = f"[passages about {focus!r}, from {len(text):,} characters; page=1 reads it from the top]"
+        note = f"[passages about {focus!r}, from {len(text):,} characters; page=1 reads it from the top, find='...' looks for exact words]"
     else:
         page = max(1, int(page or 1))
         pages = (len(text) + budget - 1) // budget
@@ -692,18 +868,34 @@ def web_fetch(ctx, url, focus="", page=1):
     return Result(f"{title}\n{doc['url']}\n{note}\n\n{body}{more}", f"{url} · {len(body):,} chars")
 
 
+BROWSER_ACTIONS = ["open", "read", "click", "type", "key", "hover", "scroll", "wait", "back", "forward", "reload", "size", "screenshot", "console",
+                   "network", "js"]
+
+
 def browse(ctx, action, url="", ref=None, text="", key="", code=""):
     if not browser.available():
         raise ToolError("The browser pane only exists in Haze Code's own window.")
     try:
         if action == "open":
-            return Result(browser.open_page(url, ctx.cwd), url)
+            return Result(browser.open_page(url, ctx.session.root), url)
         if action == "read":
             return Result(browser.read(8000), "read the page")
         if action == "click":
             return Result(browser.click(ref), f"clicked [{ref}]")
         if action == "type":
-            return Result(browser.type_text(ref, text, enter=key == "Enter"), f"typed in [{ref}]")
+            return Result(browser.type_text(ref, text, enter=key == "Enter", root=ctx.session.root), f"typed in [{ref}]")
+        if action == "hover":
+            return Result(browser.hover(ref), f"pointed at [{ref}]")
+        if action == "scroll":
+            return Result(browser.scroll(text, ref), f"scrolled to [{ref}]" if ref else f"scrolled {text or 'down'}")
+        if action == "wait":
+            return Result(browser.wait_for(text), f"waited for {text}")
+        if action in ("back", "forward", "reload"):
+            return Result(browser.go(action), action)
+        if action == "size":
+            return Result(browser.size(text), f"size {text or 'normal'}")
+        if action == "network":
+            return Result(clip(browser.network()), "network requests")
         if action == "key":
             browser.key(key)
             time.sleep(0.2)
@@ -718,7 +910,7 @@ def browse(ctx, action, url="", ref=None, text="", key="", code=""):
             return _image_result(ctx, base64.b64decode(data), "image/jpeg", "of the browser pane", text)
     except browser.BrowserError as e:
         raise ToolError(str(e))
-    raise ToolError("action must be open, read, click, type, key, screenshot, console or js")
+    raise ToolError(f"action must be one of: {', '.join(BROWSER_ACTIONS)}")
 
 
 # ---------------------------------------------------------------------------
@@ -785,6 +977,25 @@ def todo(ctx, items=None, updates=None):
     return Result("\n".join(f"{n}. [{mark[i['status']]}] {i['text']}" for n, i in enumerate(plan, 1)), f"{done}/{len(plan)} done")
 
 
+def ask_user(ctx, question, options=None, multiple=False):
+    if not str(question or "").strip():
+        raise ToolError("question is required")
+    if not isinstance(options or [], list) or len(options or []) > 6:
+        raise ToolError("options must be a list of 2 to 6 answers, each with a label.")
+    rows = {}
+    for o in options or []:
+        o = o if isinstance(o, dict) else {"label": o}
+        label = str(o.get("label") or "").strip()[:120]
+        if label:
+            rows.setdefault(label, {"label": label, "about": str(o.get("about") or "").strip()[:300]})
+    decision, answer = ctx.ask({"question": str(question).strip()[:1500], "options": list(rows.values()), "multiple": bool(multiple) and len(rows) > 1})
+    if decision is None:
+        return Result("The user stopped the run instead of answering.", ok=False)
+    if decision != "answer" or not answer:
+        return Result("The user skipped this question. Choose what you think is best, go on, and say at the end what you chose.", "Skipped")
+    return Result(f"The user answered: {answer}", answer[:500])
+
+
 def skill(ctx, name):
     try:
         return Result(skills.load(ctx.session.root, name), name)
@@ -825,39 +1036,44 @@ _STATUS = {"type": "string", "enum": ["pending", "in_progress", "done"]}
 
 TOOLS = {
     "read_file": (read_file, "read", _fn("read_file",
-        "Read a text file with line numbers (250 lines per call). Also shows an image file.",
+        "Read a text file with line numbers. Also shows an image file.",
         {"path": S("File path, relative to the project or absolute"), "offset": I("First line, default 1"),
-         "limit": I("Lines to read, default 250, max 600")}, ["path"])),
+         "limit": I("Lines to read, default 250, max 600, or 2000 with a large context")}, ["path"])),
     "write_file": (write_file, "edit", _fn("write_file",
         "Create a new file or replace a whole file. For changes to an existing file prefer edit_file.",
         {"path": S("File path"), "content": S("Full file content")}, ["path", "content"])),
     "edit_file": (edit_file, "edit", _fn("edit_file",
-        "Replace exact, unique text in a file you have read. Copy old_string from read_file output, without the line-number prefix. "
+        "Replace unique text in a file you have read. Copy old_string from read_file output, without the line-number prefix; "
+        "different indentation, runs of spaces and quote style are forgiven. "
         "For several changes to one file, send them all at once in edits; either all are made or none.",
-        {"path": S("File path"), "old_string": S("Exact existing text"), "new_string": S("Replacement text"),
+        {"path": S("File path"), "old_string": S("Existing text"), "new_string": S("Replacement text"),
          "replace_all": B("Replace every occurrence"),
          "edits": {"type": "array", "description": "Several changes, made in order, instead of old_string/new_string", "items": {
              "type": "object", "properties": {"old_string": {"type": "string"}, "new_string": {"type": "string"},
                                               "replace_all": {"type": "boolean"}}, "required": ["old_string", "new_string"]}}}, ["path"])),
+    "diff": (diff, "read", _fn("diff",
+        "Show what you changed in this session, compared with how the files were before, or compare two files.",
+        {"path": S("Only this file"), "other": S("Compare path with this file instead")}, [])),
     "list_dir": (list_dir, "read", _fn("list_dir",
         "Show a folder as a tree with file sizes. The quickest way to see what is in a project.",
         {"path": S("Folder, default the project root"), "depth": I("Levels to open, default 2, max 5")}, [])),
     "glob": (glob_files, "read", _fn("glob",
-        "Find files by name pattern, newest first. Example: **/*.tsx",
+        "Find files by name pattern, newest first. Examples: **/*.tsx, src/**/*.{js,css}",
         {"pattern": S("Glob pattern"), "path": S("Folder to search, default project root")}, ["pattern"])),
     "grep": (grep, "read", _fn("grep",
-        "Search file contents with a regex. Returns path:line:text.",
+        "Search file contents with a regex; a|b finds either. Returns path:line:text.",
         {"pattern": S("Regular expression"), "path": S("File or folder, default project root"),
          "glob": S("Only files matching this, e.g. *.py"), "ignore_case": B("Case-insensitive"),
          "files_only": B("List matching files only")}, ["pattern"])),
     "shell": (shell, "exec", _fn("shell",
-        "Run a PowerShell command in the project folder and return its output. Not interactive. Use background=true for servers and watchers.",
-        {"command": S("PowerShell command"), "timeout": I("Seconds, default 120, max 600"),
+        "Run a PowerShell command in the project folder and return its output: any program, script, test or code (python -c, node -e), git, "
+        "or a look at the PC such as Get-Process. Not interactive. Use background=true for servers and watchers.",
+        {"command": S("The command"), **({"bash": B("Run it in bash instead, for Linux-style commands")} if BASH else {}), "timeout": I("Seconds, default 120, max 600"),
          "background": B("Keep it running and return right away with a job id")}, ["command"])),
     "job": (job, "read", _fn("job",
         "Background jobs started with shell(background=true): read the output that is new since last time, or stop one. No id lists them.",
         {"id": S("Job id"), "action": {"type": "string", "enum": ["read", "stop"]},
-         "wait": I("Seconds to wait for new output, default 0, max 60")}, [])),
+         "wait": I("Seconds to wait for new output, default 0, max 60"), "until": S("Wait for this text, e.g. 'ready' or 'compiled'")}, [])),
     "web_search": (web_search, "net", _fn("web_search",
         "Search the whole web. Returns titles, URLs, dates and excerpts.",
         {"query": S("What you want to know, in plain words"),
@@ -865,8 +1081,9 @@ TOOLS = {
          "recent": {"type": "string", "enum": ["day", "week", "month", "year"], "description": "Only pages this new"},
          "site": S("Only this website, e.g. docs.python.org")}, ["query"])),
     "web_fetch": (web_fetch, "net", _fn("web_fetch",
-        "Read a web page as text. Pass focus to get only the passages about that topic.",
-        {"url": S("http(s) URL"), "focus": S("What you need from the page"), "page": I("Page number for long documents")},
+        "Read a web page as text. Pass focus to get only the passages about that topic, or find to look for exact words.",
+        {"url": S("http(s) URL"), "focus": S("What you need from the page"), "find": S("Exact words, e.g. a setting's name"),
+         "page": I("Page number for long documents")},
         ["url"])),
     "view_image": (view_image, "read", _fn("view_image",
         "Look at an image file or image URL (screenshots, mockups, diagrams).",
@@ -878,10 +1095,16 @@ TOOLS = {
          "query": S("Describe what you want to find a path")}, [])),
     "todo": (todo, "read", _fn("todo",
         "Your step-by-step plan for multi-step work. Send items once to start it, then only the steps that change in updates.",
-        {"items": {"type": "array", "description": "The whole plan, to start or replace it", "items": {"type": "object", "properties": {
-            "text": {"type": "string"}, "status": _STATUS}, "required": ["text"]}},
+        {"items": {"type": "array", "description": "The whole plan, to start or replace it: one short line per step", "items": {"type": "string"}},
          "updates": {"type": "array", "description": "Changed steps only", "items": {"type": "object", "properties": {
              "step": I("Step number, from 1"), "status": _STATUS, "text": {"type": "string"}}, "required": ["step"]}}}, [])),
+    "ask_user": (ask_user, "read", _fn("ask_user",
+        "Ask the user one question and wait for the answer. They see your options as buttons and can also type their own answer. Use it when the "
+        "choice is really theirs and changes what you do next. Don't use it for what you can look up, or to ask if you may go on.",
+        {"question": S("The question, understandable on its own"),
+         "options": {"type": "array", "description": "2 to 6 answers, the one you'd pick first. Leave out 'Other'", "items": {
+             "type": "object", "properties": {"label": S("The answer in 1-6 words"), "about": S("One short line: what it means or costs")}, "required": ["label"]}},
+         "multiple": B("They may pick several")}, ["question", "options"])),
     "task": (task, "read", _fn("task",
         "Hand a self-contained research question to a sub-agent with a fresh context (read-only tools). "
         "Use it for broad searches so their noise stays out of your context. Returns its short report.",
@@ -891,9 +1114,10 @@ TOOLS = {
     "browser": (browse, "net", _fn("browser",
         "A real browser next to the chat, which the user sees too. Use it to test web pages you build and to read pages that need "
         "JavaScript. open and read return the text plus numbered things to click or type into.",
-        {"action": {"type": "string", "enum": ["open", "read", "click", "type", "key", "screenshot", "console", "js"]},
-         "url": S("open: a web address, localhost:3000, or an .html file in the project"), "ref": I("click, type: the number of the thing"),
-         "text": S("type: what to type. screenshot: what to look for"), "key": S("key: Enter, Tab, Escape, ArrowDown... With type, Enter presses it after"),
+        {"action": {"type": "string", "enum": BROWSER_ACTIONS},
+         "url": S("open: a web address, localhost:3000, or an .html file in the project"), "ref": I("click, type, hover, scroll: the number of the thing"),
+         "text": S("type: what to type, an option to pick, or a project file to upload. scroll: down, up, top or bottom. wait: text that should "
+                   "appear. size: phone, tablet, 1280x800 or normal. screenshot: what to look for"), "key": S("key: Enter, Tab, Escape, ArrowDown... With type, Enter presses it after"),
          "code": S("js: JavaScript to run in the page; its value is returned")}, ["action"])),
 }
 
@@ -919,7 +1143,7 @@ def _is_mcp(name):
 
 def can_repeat(name) -> bool:
     """Tools whose answer can change between two identical calls."""
-    return name in ("job", "browser", "todo") or _is_mcp(name)
+    return name in ("job", "browser", "todo", "diff") or _is_mcp(name)
 
 
 def risk(name, args=None):
@@ -967,13 +1191,17 @@ def describe_call(name, args) -> str:
     if name == "web_search":
         return a.get("query", "")
     if name == "web_fetch":
-        return a.get("url", "") + (f"  (focus: {a['focus']})" if a.get("focus") else "")
+        return a.get("url", "") + "".join(f"  ({k}: {a[k]})" for k in ("focus", "find") if a.get(k))
     if name == "reference":
         return a.get("path") or a.get("query") or "index"
     if name == "task":
         return (a.get("prompt") or "")[:100]
+    if name == "ask_user":
+        return str(a.get("question") or "")
     if name == "todo":
         return f"{len(a.get('items') or a.get('updates') or [])} steps"
+    if name == "diff":
+        return " and ".join(a[k] for k in ("path", "other") if a.get(k)) or "this session's changes"
     if name in ("list_dir", "job", "skill"):
         return str(a.get("path") or a.get("name") or " ".join(str(a[k]) for k in ("action", "id") if a.get(k)) or ".")
     if name == "browser":

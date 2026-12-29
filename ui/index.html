@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-font="dyslexic">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#130e11">
 <title>Haze Code</title>
 <link rel="icon" href="/ui/icon.png" type="image/png">
+<link rel="preload" href="/ui/fonts/OpenDyslexic-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/ui/app.css">
 <script>window.HAZE_TOKEN = "__HAZE_TOKEN__";</script>
 </head>
@@ -124,11 +125,12 @@
   <nav class="set-nav" id="setNav" role="tablist">
     <h2>Settings</h2>
     <button role="tab" data-set="general">General</button>
+    <button role="tab" data-set="appearance">Appearance</button>
     <button role="tab" data-set="models">Models</button>
     <button role="tab" data-set="instructions">Instructions</button>
     <button role="tab" data-set="mcp">MCP servers</button>
     <button role="tab" data-set="skills">Skills</button>
-    <button role="tab" data-set="about">About</button>
+    <button role="tab" data-set="hooks">Hooks</button>
   </nav>
   <button class="x" data-close aria-label="Close">&times;</button>
   <div class="set-body" id="setBody" role="tabpanel"></div>
@@ -152,7 +154,7 @@
 
 <template id="emptyTpl">
   <div class="empty">
-    <span class="beast" aria-hidden="true"></span>
+    <span class="mark" aria-hidden="true"></span>
     <h1>What are we building?</h1>
     <p data-about></p>
     <div class="empty-actions"><button class="btn primary" data-act="model">Add a model</button><button class="btn" data-act="folder">Choose a folder</button></div>

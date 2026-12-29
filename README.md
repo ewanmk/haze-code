@@ -9,6 +9,10 @@ API key. It reads and edits files, runs commands, searches the web, looks at ima
 
 - **An API key** for OpenAI, Claude, Gemini, OpenRouter and others, or the address of any OpenAI-style server
   (Ollama, LM Studio, your own). Keys are encrypted by Windows for your account and only sent to that service.
+- **Your Claude plan** (Pro, Max and up), with a token instead of an API key. It needs
+  [Claude Code](https://claude.com/claude-code) installed: Haze Code runs it in the background and lends it its own tools, so
+  permissions and undo work as always. Use your own token and don't share it. Anthropic doesn't allow offering a Claude
+  login in an app for other people without its approval, so take this option out before you publish Haze Code.
 - **A download** from Hugging Face. It shows which sizes fit on your graphics card.
 - **A .gguf file** you already have.
 
@@ -36,6 +40,15 @@ files back), or **branch** off into a new session. Changes made by commands can'
 Low, Medium, High and Max set how long the model may think (400, 1,500 and 5,000 tokens, then no limit), how long
 a reply can be, and how carefully it is told to check its work. More effort is slower, not always better.
 
+## Appearance
+
+Settings > Appearance has four themes (dark, light, and a high contrast version of each without gradients), the font, the
+size (`Ctrl` and `+`, `-` or `0`) and the agent's personality: default, extra professional, playful or witty. A personality only
+changes how it talks to you, never the code.
+
+The glows drift while a model works. That is held to 12 pictures a second and stops completely when it's done, so the graphics
+card stays free for the model.
+
 ## How it keeps the model focused
 
 - Every tool result is capped, and says so when something was left out.
@@ -46,10 +59,18 @@ a reply can be, and how carefully it is told to check its work. More effort is s
 
 ## More tools
 
-- **Browser pane:** open what you're building next to the chat. The model can click, type, read the console and take
-  screenshots there. It has its own cookies, apart from your normal browser.
+- **Browser pane:** open what you're building next to the chat. The model can click, type, scroll, point at things, pick
+  options, upload a file of the project, try phone and desktop sizes, and look at the console, the requests and
+  screenshots. It has its own cookies, apart from your normal browser.
+- **Questions:** when a choice is yours, the model shows a card with its options. Click one, type your own answer in the message
+  box, or skip it and let the model decide.
+- **Background jobs:** servers and watchers the model starts keep running between messages and stop when you close Haze Code.
+- **Hooks:** commands of yours that run by themselves, set up in Settings: check a file after each edit, keep files or commands
+  off limits, or run the tests at the end and let the model fix what fails. A hook never asks first. Hooks are kept in Haze
+  Code's own folder and are never read from a project. Blocking a command by its words catches mistakes, it isn't a lock.
 - **MCP servers:** paste the JSON from a server's instructions in Settings.
 - **Skills:** instructions for one kind of job, in a folder with a `SKILL.md`. Type `/` and the name to use one yourself.
+- **Diff:** the model can check everything it changed in a session, and it is told when you change a file it has read.
 - **System prompt:** edit all of it in Settings > Instructions, or add your own rules on top.
 
 ## Web search
@@ -72,6 +93,11 @@ To measure a change: `python scripts/bench.py qwen4-35b-a3b "" "--some-flag"`
 The app isn't signed with a paid certificate, and Defender sometimes guesses wrong about small unsigned programs. It's
 packaged as a plain folder, with nothing unpacking itself, to make that rare. If it happens, you can report it as a
 mistake at <https://www.microsoft.com/wdsi/filesubmission>.
+
+## Font
+
+[OpenDyslexic](https://opendyslexic.org) by Abbie Gonzalez, under the SIL Open Font License (`ui/fonts/OFL.txt`).
+`HazeDigits` is a copy of its digits with even room around them, under the same license.
 
 ## Working on it
 

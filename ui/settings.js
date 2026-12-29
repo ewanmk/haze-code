@@ -1,6 +1,6 @@
 "use strict";
-/* The settings dialog: general options, models and API keys, instructions, MCP servers and skills. */
-const Set_ = { tab: "general", x: null, at: 0, add: "", hf: {}, online: {}, skill: null, note: "" };
+/* The settings dialog: general options, appearance, models and API keys, instructions, MCP servers, skills and hooks. */
+const Set_ = { tab: "general", x: null, at: 0, add: "", hf: {}, online: {}, skill: null, hook: null, note: "" };
 
 async function loadExtras(fresh) {
   if (fresh || !Set_.x || Date.now() - Set_.at > 4000) {
@@ -10,13 +10,13 @@ async function loadExtras(fresh) {
 }
 async function openSettings(tab) {
   await loadExtras(true);
-  Set_.add = ""; Set_.skill = null; Set_.note = "";
+  Set_.add = ""; Set_.skill = Set_.hook = null; Set_.note = "";
   if (!$("#settings").open) $("#settings").showModal();
   showSettings(tab || Set_.tab);
   $('#setNav [aria-selected="true"]').focus();
 }
 $("#settingsBtn").onclick = () => openSettings();
-for (const b of $("#setNav").querySelectorAll("button")) b.onclick = () => { Set_.add = ""; Set_.skill = null; Set_.note = ""; showSettings(b.dataset.set); };
+for (const b of $("#setNav").querySelectorAll("button")) b.onclick = () => { Set_.add = ""; Set_.skill = Set_.hook = null; Set_.note = ""; showSettings(b.dataset.set); };
 
 function showSettings(tab) {
   Set_.tab = tab;
@@ -66,8 +66,66 @@ function complain(text) {
   if (!text) return;
   const e = el("p", "set-error", text); e.setAttribute("role", "alert"); $("#setBody").prepend(e); $("#setBody").scrollTop = 0;
 }
-const save = async change => { S.data.settings = await api("/api/settings", change); };
+/* A change counts at once and is stored in the background, one after the other. Whatever is still on its way is laid
+   over each answer, so an answer that was sent before the latest click can't undo it. */
+const unsaved = [];
+let saving = Promise.resolve();
+const withUnsaved = settings => Object.assign(settings, ...unsaved);
+function save(change) {
+  unsaved.push(change); withUnsaved(S.data.settings);
+  const sent = saving.then(async () => {
+    let got;
+    try { got = await api("/api/settings", change); }
+    catch (e) { got = (await api("/api/state")).settings; throw e; }        // refused: back to what is stored
+    finally { unsaved.splice(unsaved.indexOf(change), 1); if (got) { S.data.settings = withUnsaved(got); applyLook(); } }
+  });
+  saving = sent.catch(() => {});
+  return sent;
+}
 const line = (...kids) => { const d = el("div", "acts"); d.append(...kids.filter(Boolean)); return d; };
+
+/* a few options side by side, as cards */
+function choices(label, list, value, run, picture) {
+  const d = el("div", "choices"); d.setAttribute("role", "radiogroup"); d.setAttribute("aria-label", label);
+  const mark = v => { for (const b of d.children) { const on = b.dataset.id === v; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; } };
+  for (const [id, name, about] of list) {
+    const b = el("button"); b.type = "button"; b.dataset.id = id; b.setAttribute("role", "radio");
+    if (picture) b.append(picture(id));
+    b.append(el("b", null, name), el("small", null, about)); b.onclick = () => { mark(id); run(id); }; d.append(b);
+  }
+  d.onkeydown = e => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!step) return;
+    e.preventDefault(); const all = [...d.children], to = all[(all.indexOf(document.activeElement) + step + all.length) % all.length]; to.focus(); to.click();
+  };
+  mark(value); return d;
+}
+
+/* --------------------------------------------------------- appearance */
+const THEMES = [["dark", "Dark", "Sunset glows on near-black"], ["light", "Light", "Blue and purple dots on white"],
+  ["contrast-dark", "High contrast dark", "White on black, no gradients"], ["contrast-light", "High contrast light", "Black on white, no gradients"]];
+const FONTS = [["dyslexic", "OpenDyslexic"], ["windows", "Windows default"], ["verdana", "Verdana"], ["georgia", "Georgia"], ["mono", "Cascadia Mono"]];
+const SCALES = [80, 90, 100, 110, 125, 150, 175];
+const VOICES = [["default", "Default", "\u201cFixed. The tests pass now.\u201d"],
+  ["professional", "Extra professional", "\u201cThe defect has been resolved, and all tests pass.\u201d"],
+  ["playful", "Playful", "\u201cBug squashed! The tests are doing a happy dance.\u201d"],
+  ["witty", "Witty", "\u201cThe bug has been shown the door. It did not take it well.\u201d"]];
+
+/* Theme, font and size. In Haze Code's own window the window does the zooming, so the browser pane stays in place. */
+function applyLook() {
+  const s = S.data.settings, root = document.documentElement;
+  if (root.dataset.theme !== s.theme) { root.dataset.theme = s.theme; Art.look(s.theme); }
+  root.dataset.font = s.font;
+  const bg = getComputedStyle(root).getPropertyValue("--bg").trim(), full = bg.length === 4 ? "#" + [...bg.slice(1)].map(c => c + c).join("") : bg;
+  $('meta[name="theme-color"]').content = full;
+  if (host) host.postMessage(["look", s.scale, full].join("\t")); else root.style.zoom = s.scale / 100;
+}
+function resize(step) {
+  const s = S.data.settings, at = SCALES.indexOf(s.scale), to = step ? SCALES[Math.max(0, Math.min(SCALES.length - 1, (at < 0 ? 2 : at) + step))] : 100;
+  if (to === s.scale) return;
+  save({ scale: to }); applyLook();
+  if ($("#settings").open && Set_.tab === "appearance") showSettings("appearance");
+  if (!S.busy) { setStatus(`Size ${to}%`); setTimeout(() => { if (!S.busy) setStatus(""); }, 1500); }
+}
 
 /* -------------------------------------------------------------- pages */
 const PAGES = {
@@ -80,8 +138,16 @@ const PAGES = {
       row("Effort for new sessions", "How long a model thinks and how carefully it checks its work.",
         select(EFFORTS.map(e => [e, cap(e)]), s.effort, v => save({ effort: v }))),
       row("Steps per request", "It stops and checks in with you after this many.", steps),
-      row("Moving glows and flames", "Turn this off for a still picture.", toggle(s.motion, "Moving glows and flames", v => { save({ motion: v }); Art.motion(v); })),
     ];
+  },
+  appearance() {
+    const s = S.data.settings, look = change => { save(change); applyLook(); };
+    return [h("Theme"), choices("Theme", THEMES, s.theme, v => look({ theme: v }), id => { const d = el("div", "shot"); d.dataset.shot = id; return d; }),
+      row("Font", "For everything except code.", select(FONTS, s.font, v => look({ font: v }))),
+      row("Size", "Ctrl and plus or minus changes it from anywhere. Ctrl and 0 sets it back.", select(SCALES.map(n => [n, n + "%"]), s.scale, v => look({ scale: +v }))),
+      row("Moving glows and flames", "They drift slowly while a model works. Turn this off for a still picture.", toggle(s.motion, "Moving glows and flames", v => { save({ motion: v }); Art.motion(v); })),
+      h("Personality", "How the agent talks to you. Its code and its facts stay the same. Open sessions pick it up with your next message."),
+      choices("Personality", VOICES, s.personality, v => save({ personality: v }))];
   },
   models: () => [h("Models"), engineRow(), modelList(), addModel()],
   instructions() {
@@ -131,9 +197,25 @@ const PAGES = {
       line(button("New skill", () => { Set_.skill = { name: "", description: "", body: "" }; showSettings("skills"); }, "btn primary"),
         button("Import a folder", async () => again(await api("/api/skills/import", { root }))), button("Open skills folder", () => api("/api/skills/open", {})))];
   },
-  about: () => [h("Haze Code " + S.data.version, "A coding agent that runs on your PC, with your own models."),
-    row("Your data", Set_.x.home, el("span")), row("Local model engine", S.data.engine_installed ? `llama.cpp ${Set_.x.engine_build}` : "Not installed", el("span")),
-    h("This PC"), el("pre", "machine", S.data.machine)],
+  hooks() {
+    const x = Set_.x, list = el("div", "cards"), ways = el("div", "ways two"), send = async (what, h) => { x.hooks = (await api("/api/hooks/" + what, h)).hooks; Set_.hook = null; showSettings("hooks"); };
+    if (Set_.hook) return hookForm(Set_.hook, k => send("save", k));
+    for (const k of x.hooks) {
+      const c = el("div", "card"), top = el("div", "card-top"), kind = HOOKS[k.when];
+      top.append(el("b", null, kind.name), el("small", null, k.root ? "only in " + folderName(k.root) : "every project"), toggle(k.on, kind.name, on => send("save", { ...k, on }).catch(e => { showSettings("hooks"); complain(e.message); })));
+      c.append(top);
+      if (k.match) c.append(el("p", null, (k.command ? "For " : "Blocks ") + k.match));
+      if (k.command) c.append(el("code", null, k.command));
+      c.append(line(button("Edit", () => { Set_.hook = k; showSettings("hooks"); }, "btn small"), sureButton("Remove", "Remove it?", () => send("delete", { id: k.id }))));
+      list.append(c);
+    }
+    for (const [when, kind] of Object.entries(HOOKS)) {
+      const b = el("button"); b.append(el("b", null, kind.name), el("small", null, kind.about));
+      b.onclick = () => { Set_.hook = { when, match: "", command: "", root: S.snap ? S.snap.root : "", on: true }; showSettings("hooks"); }; ways.append(b);
+    }
+    return [h("Hooks", "Commands of yours that run by themselves while a model works. You see each run in the chat."), x.hooks_error && el("p", "set-error", x.hooks_error), x.hooks.length && list,
+      h("Add a hook"), ways, el("p", "hint", "A hook never asks first, not even in Ask mode. If it runs a project's own files, such as its tests, it also runs what a model wrote in them.")];
+  },
 };
 function done(b) { const t = b.textContent; b.textContent = "Saved"; setTimeout(() => b.textContent = t, 1400); }
 
@@ -143,6 +225,27 @@ function skillForm(k, again) {
   return [h(k.name ? "Edit " + k.name : "New skill"), name, when, body,
     line(button("Save", async () => again(await api("/api/skills/save", { name: name.value, description: when.value, body: body.value, root: S.snap ? S.snap.root : "" })), "btn primary"),
       button("Cancel", () => { Set_.skill = null; showSettings("skills"); }))];
+}
+
+/* --------------------------------------------------------------- hooks */
+const HOOKS = {
+  "after-edit": { name: "After an edit", about: "Check or tidy the file that just changed", match: "Files", which: "Leave it empty for every file.", some: "*.py, src/*.js", command: "For example: python -m py_compile $env:HAZE_FILE",
+    how: "$env:HAZE_FILE is the file that changed. If the command fails, the model sees why and can fix it." },
+  "before-edit": { name: "Before an edit", about: "Keep some files as they are", match: "Files", which: "Names, endings or folders, with commas between them.", some: ".env, *.lock", command: "Leave this empty to block every edit to those files",
+    how: "With a command, only a command that fails blocks the edit. $env:HAZE_FILE is the file. This covers a model's edits, but a command it runs could still change the file." },
+  "before-command": { name: "Before a command", about: "Stop commands you don't want", match: "Commands with these words", which: "Put commas between them.", some: "git push, npm publish", command: "Leave this empty to block every command with those words",
+    how: "With a command of your own, only one that fails blocks the model's. $env:HAZE_COMMAND is what it wants to run. This catches mistakes. It isn't a lock, because the same thing can be written in other ways." },
+  finish: { name: "When it finishes", about: "Run your tests, for example", command: "For example: npm test",
+    how: "It runs after a request that edited files or ran commands. If it fails, the model gets the output and up to 3 tries to fix it." },
+};
+const folderName = p => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+function hookForm(k, run) {
+  const kind = HOOKS[k.when], match = field("input", k.match, kind.some), command = field("textarea", k.command, kind.command, "mono short"), here = S.snap ? S.snap.root : "";
+  const places = [["", "Every project"]]; for (const p of new Set([here, k.root])) if (p) places.push([p, "Only in " + folderName(p)]);
+  const where = select(places, k.root, () => {}); where.setAttribute("aria-label", "Where"); match.setAttribute("aria-label", kind.match || "");
+  return [h(kind.name, kind.about + "."), kind.match && row(kind.match, kind.which, match), row("Where", "", where), command, el("p", "hint", kind.how + " Commands are PowerShell and start in the project folder."),
+    line(button("Save", () => run({ ...k, match: match.value, command: command.value, root: where.value }), "btn primary"), button("Cancel", () => { Set_.hook = null; showSettings("hooks"); }))];
 }
 
 /* ------------------------------------------------------------- models */
@@ -190,7 +293,7 @@ function modelList() {
     c.append(top, el("small", "spec", [api_ ? (m.on_this_pc ? m.service + ", on this PC" : m.service + ", online") : m.params, m.quant, m.size_gb ? m.size_gb + " GB" : "", k(m.ctx) + " context",
       m.vision ? "sees images" : "", m.speed ? `about ${m.speed} tokens a second here` : ""].filter(Boolean).join(" \u00b7 ")));
     if (m.blurb) c.append(el("p", null, m.blurb));
-    if (api_ && !m.has_key) c.append(el("p", "why", `${m.service} needs a key. Connect it again under Add a model.`));
+    if (api_ && !m.has_key) c.append(el("p", "why", `${m.service} needs a ${m.service === "Claude plan" ? "token" : "key"}. Connect it again under Add a model.`));
     if (m.tools === false) c.append(el("p", "why", "This model wasn't made for using tools, so it may struggle to edit files and run commands."));
     if (job && job.state === "running") c.append(progress(job, m.id));
     if (job && job.state === "error") c.append(el("p", "why", job.error));
@@ -218,7 +321,7 @@ function modelForm(m) {
 function addModel() {
   const d = el("div", "add"), ways = el("div", "ways"); d.id = "addModel";
   const way = (id, name, about, run) => { const b = el("button", Set_.add === id ? "on" : ""); b.append(el("b", null, name), el("small", null, about)); b.onclick = run || (() => { Set_.add = Set_.add === id ? "" : id; redrawAdd(); }); ways.append(b); };
-  way("api", "Use an API key", "OpenAI, Claude, Gemini, OpenRouter and others, or a server of your own");
+  way("api", "Use an API key", "OpenAI, Claude, Gemini and others, your Claude plan, or a server of your own");
   way("hf", "Download a model", "From Hugging Face. It runs on this PC and stays private");
   way("file", "Pick a file", "A .gguf model you already have", async () => {
     try { complain(""); const r = await api("/api/models/pick", {}); if (r.model) { await refreshState(); showSettings("models"); renderEngine(); } } catch (e) { complain(e.message); }
@@ -233,14 +336,17 @@ const redrawAdd = () => { const a = $("#addModel"); if (a) a.replaceWith(addMode
 function apiForm() {
   const o = Set_.online, f = el("form", "form"), x = Set_.x;
   o.provider = o.provider || "openai";
-  const p = x.providers.find(q => q.id === o.provider), base = field("input", o.base, "Address, for example http://localhost:8000/v1");
-  const key = field("input", "", p.saved ? "Saved. Type a new key to replace it" : p.local ? "API key, if it needs one" : p.id === "custom" ? "API key, if it needs one" : p.name + " API key"); key.type = "password";
+  const p = x.providers.find(q => q.id === o.provider), plan = p.id === "claude", base = field("input", o.base, "Address, for example http://localhost:8000/v1");
+  const key = field("input", "", plan ? (p.saved ? "Saved. Paste a new token to replace it" : "Claude token") : p.saved ? "Saved. Type a new key to replace it" : p.local ? "API key, if it needs one" : p.id === "custom" ? "API key, if it needs one" : p.name + " API key"); key.type = "password";
   f.append(row("Service", "", select(x.providers.map(q => [q.id, q.name]), o.provider, v => { Set_.online = { provider: v }; redrawAdd(); })));
   if (p.id === "custom") f.append(base);
   if (!p.local) f.append(key);
   const go = el("button", "btn primary", "Show its models"), say = el("p", "why");
+  if (plan) f.append(el("p", "hint", "Uses your own Pro or Max plan instead of an API key. Get a token opens a window where you sign in to Claude; copy the token it shows and paste it here. It lasts a year. Claude Code has to be installed."));
   f.append(el("p", "hint", p.local ? "It has to be running already. Nothing leaves this PC."
-    : `The key is encrypted by Windows for your account and only ever sent to ${p.id === "custom" ? "that address" : p.name}. When you use one of its models, your messages and the files it reads go there too, and it may cost money.`), line(go), say);
+    : plan ? "The token is encrypted by Windows for your account and only given to Claude Code. Your messages and the files Claude reads go to Anthropic and count toward your plan's limits."
+    : `The key is encrypted by Windows for your account and only ever sent to ${p.id === "custom" ? "that address" : p.name}. When you use one of its models, your messages and the files it reads go there too, and it may cost money.`),
+    line(go, plan && button("Get a token", () => api("/api/models/claude-token", {}))), say);
   f.onsubmit = async e => {
     e.preventDefault(); go.disabled = true; go.textContent = "Connecting"; say.textContent = "";
     try {
@@ -255,7 +361,7 @@ function apiForm() {
       const q = search.value.toLowerCase(), hits = o.models.filter(m => (m.name + " " + m.remote).toLowerCase().includes(q));
       for (const m of hits.slice(0, 60)) {
         const have = S.data.models.some(y => y.remote === m.remote && y.provider === "api"), r = el("div", "pick-row"), l = el("div");
-        l.append(el("b", null, m.name), el("small", null, m.remote + (m.ctx ? ` \u00b7 ${Math.round(m.ctx / 1000)}k context` : "")));
+        l.append(el("b", null, m.name), el("small", null, (m.about || m.remote) + (m.ctx ? ` \u00b7 ${Math.round(m.ctx / 1000)}k context` : "")));
         r.append(l, have ? el("small", null, "Added") : button("Add", async () => { await api("/api/models/add-api", { provider: o.provider, base: o.base, model: m }); await refreshState(); refreshList(); draw(); renderEngine(); }, "btn small"));
         list.append(r);
       }

@@ -1,4 +1,5 @@
 """Streaming chat clients: llama-server and other OpenAI-style servers, and Anthropic's Messages API.
+Claude on a plan token goes through claude.py.
 
 All of them take the same OpenAI-style messages and give the same events, so the agent loop doesn't care
 which one it talks to. Plain HTTP on purpose: the app has no packages to install.
@@ -19,16 +20,18 @@ from . import engine, keys
 
 @dataclass
 class Target:
-    """Where a request goes. style is local (our llama-server), openai or anthropic."""
+    """Where a request goes. style is local (our llama-server), openai, anthropic or claude (a plan token)."""
     url: str
     style: str = "local"
     key: str = ""
     model: dict = field(default_factory=dict)
+    session: str = ""       # only claude needs to know which session is asking, and in which folder
+    root: str = ""
 
 
-def target(m: dict) -> Target:
+def target(m: dict, session="", root="") -> Target:
     if m.get("provider") == "api":
-        return Target(m["base"], m["style"], keys.get(m["key"]), m)
+        return Target(m["base"], m["style"], keys.get(m["key"]), m, session, root)
     return Target(engine.main.url, "local", engine.API_KEY, m)
 
 
@@ -121,11 +124,15 @@ def _error_text(raw: bytes) -> str:
 
 
 def stream_chat(t: Target, messages: list, tools: list | None = None, **options):
-    """Yields ('reasoning'|'content', text), then ('done', {message, reasoning, usage, timings, finish}).
+    """Yields ('reasoning'|'content'|'status', text), then ('done', {message, reasoning, usage, timings, finish}).
 
     options: params, cancel, slot, think, max_tokens, think_limit, effort.
     """
-    talk = _anthropic if t.style == "anthropic" else _openai
+    if t.style == "claude":
+        from . import claude
+        talk = claude.chat
+    else:
+        talk = _anthropic if t.style == "anthropic" else _openai
     yield from talk(t, messages, tools, **options)
 
 
@@ -266,7 +273,7 @@ def _anthropic(t, messages, tools, *, params=None, cancel=None, slot=0, think=Tr
         body["output_config"] = {"effort": level if level in m["effort"] else m["effort"][-1]}
     headers = {"anthropic-version": "2026-10-21", "x-api-key": t.key}
     try:
-        yield from _anthropic_stream(t, body, headers, cancel)
+        yield from read_anthropic(t, _events(t, "/v1/messages", body, headers, cancel))
     except ApiError as e:
         # Thinking is tied to the exact conversation that produced it. If something before it changed after all,
         # send the history once more without the thinking.
@@ -276,19 +283,27 @@ def _anthropic(t, messages, tools, *, params=None, cancel=None, slot=0, think=Tr
             x.pop("thinking_blocks", None)
         body["messages"] = to_anthropic(messages)[1]
         yield "forget_thinking", ""
-        yield from _anthropic_stream(t, body, headers, cancel)
+        yield from read_anthropic(t, _events(t, "/v1/messages", body, headers, cancel))
 
 
-def _anthropic_stream(t, body, headers, cancel):
-    blocks, usage, stop, started, details = {}, {}, None, time.time(), {}
-    for ev in _events(t, "/v1/messages", body, headers, cancel):
+def read_anthropic(t, events):
+    """Put a reply together from the API's events."""
+    blocks, usage, stop, started, details, base, whole = {}, {}, None, time.time(), {}, 0, False
+    for ev in events:
         kind = ev.get("type")
         if kind == "message_start":
+            # Claude Code can send a second message: the rest of one that got too long, or a new try after a lost connection
+            blocks = {i: b for i, b in blocks.items() if whole and b["type"] != "tool_use"}
+            base, whole, started = max(blocks, default=-1) + 1, False, time.time()
             usage.update(ev["message"].get("usage") or {})
+        elif kind == "message_stop":
+            whole = True
+        elif kind == "status":
+            yield "status", ev["text"]
         elif kind == "content_block_start":
-            blocks[ev["index"]] = {**ev["content_block"], "json": ""}
+            blocks[base + ev["index"]] = {**ev["content_block"], "json": ""}
         elif kind == "content_block_delta":
-            b, d = blocks[ev["index"]], ev["delta"]
+            b, d = blocks[base + ev["index"]], ev["delta"]
             if d["type"] == "text_delta":
                 b["text"] += d["text"]
                 yield "content", d["text"]

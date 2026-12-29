@@ -13,7 +13,7 @@ from unittest import mock
 os.environ["HAZE_HOME"] = tempfile.mkdtemp(prefix="haze-test-")
 os.environ["HAZE_PORT"] = "17870"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import agent, config, engine, keys, library, llm, mcp, skills, tools, web  # noqa: E402
+from haze import agent, claude, config, engine, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -103,7 +103,7 @@ class Tools(Base):
         self.run_tool("read_file", path="a.py")
         self.assertTrue(self.run_tool("edit_file", path="a.py", old_string="def f():\n    return 1",
                                       new_string="def f():\n    return 2").ok)
-        self.assertEqual(p.read_text(), "def f():\n    return 2\nab = 1\n")
+        self.assertEqual(p.read_text(), "def f():  \n    return 2\nab = 1\n")        # a line that isn't edited stays as it is
         self.assertFalse(self.run_tool("edit_file", path="a.py", old_string="a b = 1", new_string="x").ok)
 
     def test_edit_needs_a_read_first(self):
@@ -337,6 +337,52 @@ class Search(Base):
             self.assertFalse(r.ok, host)
 
 
+class News(Base):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(config.save_settings, personality="default")
+
+    def said(self, text):
+        FakeModel.script, FakeModel.seen = [("ok", [])], []
+        self.s.submit(text); self.finish()
+        msgs = FakeModel.seen[-1]["messages"]
+        return msgs[0]["content"], msgs[-1]["content"]
+
+    def test_personality_reaches_new_and_open_sessions(self):
+        config.save_settings(personality="playful")
+        system, last = self.said("one")
+        self.assertIn(agent.PERSONALITY["playful"], system)
+        self.assertEqual(last, "one\n\n" + agent.REMINDER["playful"])
+        config.save_settings(personality="witty")
+        again, last = self.said("two")
+        self.assertEqual(again, system)              # the system prompt never changes
+        self.assertIn(agent.PERSONALITY["witty"], last)
+        self.assertEqual(self.said("three")[1], "three\n\n" + agent.REMINDER["witty"])
+        config.save_settings(personality="default")
+        self.assertIn("normal way of talking", self.said("four")[1])
+
+    def test_default_personality_costs_nothing(self):
+        system, last = self.said("one")
+        self.assertNotIn("Personality", system)
+        self.assertEqual(last, "one")
+
+    def test_files_changed_by_the_user_are_reported_once(self):
+        p = self.put("n.py", "a")
+        tools.run(self.ctx, "read_file", {"path": "n.py"})
+        self.assertEqual(self.said("one")[1], "one")
+        p.write_text("b"); os.utime(p, (1, 1))
+        self.assertIn("n.py", self.said("two")[1])
+        self.assertEqual(self.said("three")[1], "three")
+
+
+class Look(unittest.TestCase):
+    def test_settings_that_reach_the_page_are_checked(self):
+        for bad in ({"theme": '"><script>'}, {"font": "a b"}, {"personality": "rude"}, {"scale": "big"}):
+            with self.assertRaises(ValueError):
+                server._check_settings(bad)
+        self.assertEqual(server._check_settings({"scale": 900})["scale"], 200)
+
+
 class Rewind(Base):
     def two_turns(self):
         FakeModel.script = [("", [("write_file", {"path": "a.txt", "content": "1\n"})]), ("one", None),
@@ -387,6 +433,137 @@ class NewTools(Base):
         self.assertTrue(r.ok, r.text)
         self.assertEqual(p.read_text(), "1\ntwo\n3\n")
 
+    def edit(self, text, old, new):
+        p = self.put("e.py", text)
+        self.assertTrue(tools.run(self.ctx, "read_file", {"path": "e.py"}).ok)
+        return p, tools.run(self.ctx, "edit_file", {"path": "e.py", "old_string": old, "new_string": new})
+
+    def test_edit_forgives_quotes_spacing_and_blank_lines(self):
+        p, r = self.edit("def f():\n    a  =  \u201chi\u201d\n\n    b = 2\n    return a\n", 'a = "hi"\nb = 2', 'a = "hi"\nb = 3')
+        self.assertTrue(r.ok, r.text)               # the line that stays keeps its own quotes and spacing
+        self.assertEqual(p.read_text(encoding="utf-8"), "def f():\n    a  =  \u201chi\u201d\n    b = 3\n    return a\n")
+
+    def test_edit_still_refuses_what_is_unclear(self):
+        for text, old in (("x = 1\nx  = 1\n", "x =  1"), ("if a:\n    b()\nc()\n", "if a:\n  b()\n  c()"), ("one\ntwo\n", "three")):
+            p, r = self.edit(text, old, "new")
+            self.assertFalse(r.ok)
+            self.assertEqual(p.read_text(), text)
+
+    def test_edit_forgives_what_its_description_says(self):
+        calc = 'def add(a, b):\n    return a + b\n\n\ndef divide(a, b):\n    return a / b\n\n\nif __name__ == "__main__":\n    print(add(2, 3))\n'
+        guard = "def divide(a, b):\n    if b == 0:\n        raise ValueError\n    return a / b"
+        cases = (("def divide(a, b):\n  return a / b", guard, guard),                                               # old in 2 spaces, new in the file's 4
+                 ("def divide(a, b):\n  return a / b", guard.replace("    ", "  "), guard),                         # both in 2
+                 ("def divide(a, b):\n\treturn a / b", guard.replace("    ", "\t"), guard),                        # both in tabs
+                 ("        return a / b", "        if b:\n            return a / b", "    if b:\n        return a / b"),
+                 ("if __name__ == '__main__':", 'if __name__ == "__main__":  # entry', 'if __name__ == "__main__":  # entry'))
+        for old, new, there in cases:
+            p, r = self.edit(calc, old, new)
+            self.assertTrue(r.ok, r.text)
+            self.assertIn(there + "\n", p.read_text())
+            self.assertIn("def add(a, b):\n    return a + b\n", p.read_text())
+        for text, old, new, after in (("Tabs:\there\tand \u2018like\u2019 \u201cthis\u201d.\n", "here and 'like' \"this\"", "gone", "Tabs:\tgone.\n"),
+                                      ("class A:\n\tdef f(self):\n\t\treturn 1\n", "def f(self):\n    return 1", "def f(self):\n    x = 1\n    return x",
+                                       "class A:\n\tdef f(self):\n\t\tx = 1\n\t\treturn x\n")):
+            p, r = self.edit(text, old, new)
+            self.assertTrue(r.ok, r.text)
+            self.assertEqual(p.read_text(encoding="utf-8"), after)
+
+    def test_failed_edit_shows_the_closest_place(self):
+        r = self.edit("def add(a, b):\n    return a + b\n\ndef divide(a, b):\n    return a / b\n", "def divide(a, b):\n    return a // b", "x")[1]
+        self.assertIn("5|     return a / b", r.text)
+        body = "".join(f"value_{i} = {i}\n" for i in range(60)) + "def total(items):\n    s = 0\n    return s\n"
+        r = self.edit(body, "def total(items):\n    s = 1\n    return s", "x")[1]
+        self.assertIn("62|     s = 0", r.text)
+
+    def test_diff_covers_the_whole_session(self):
+        self.s.display, p = [], self.put("d.py", "a\nb\n")
+        FakeModel.script = [("", [("read_file", {"path": "d.py"})]), ("", [("edit_file", {"path": "d.py", "old_string": "a", "new_string": "A"})]),
+                            ("", [("edit_file", {"path": "d.py", "old_string": "b", "new_string": "B"})]), ("done", [])]
+        self.s.mode = "bypass"
+        self.s.submit("go"); self.finish()
+        r = tools.run(self.ctx, "diff", {})
+        for line in ("-a", "-b", "+A", "+B"):
+            self.assertIn(line, r.text.splitlines())
+        self.put("d2.py", "A\nC\n")
+        self.put("sub/d3.py", "A\nC\n")
+        r = tools.run(self.ctx, "diff", {"path": "d.py", "other": "sub/d3.py"})
+        for line in ("--- a/d.py", "+++ b/sub/d3.py", "+C"):
+            self.assertIn(line, r.text.splitlines())
+
+    @unittest.skipUnless(os.name == "nt", "PowerShell")
+
+    def test_shell_errors_leave_out_the_wrapper_and_emoji_print(self):
+        run = lambda c, **a: tools.run(self.ctx, "shell", {"command": c, **a})         # noqa: E731
+        r = run("Write-Output one; Write-Error 'went wrong'")
+        self.assertIn("shell : went wrong", r.text)
+        self.assertNotIn("HAZE", r.text)
+        self.assertNotIn("$__", r.text)
+        self.assertIn("[exit 1]", r.text)
+        py = f"& '{sys.executable}' -c \"print('\U0001f680'); raise SystemExit(3)\""
+        self.assertRegex(run(py).text, "\U0001f680\\s+\\[exit 3\\]")
+        self.assertIn("[exit 0]", run("return 5").text)
+        self.assertIn("[exit 7]", run("exit 7").text)
+        self.assertIn("timed out after 1s", run("Start-Sleep 9", timeout=1).text)
+
+    @unittest.skipUnless(os.name == "nt", "PowerShell")
+
+    def test_shell_stays_in_the_project(self):
+        self.put("sub/x.txt", "hi")
+        run = lambda c: tools.run(self.ctx, "shell", {"command": c}).text              # noqa: E731
+        self.assertIn("next command starts in " + str(self.dir.resolve() / "sub"), run("cd sub"))
+        self.assertIn("hi", run("Get-Content x.txt"))
+        for path in ("sub/x.txt", "x.txt"):                                         # from the project, or from where the shell is
+            self.assertIn("hi", tools.run(self.ctx, "read_file", {"path": path}).text)
+        tools.run(self.ctx, "write_file", {"path": "new.txt", "content": "1"})
+        self.assertTrue((self.dir / "new.txt").is_file())
+        self.assertIn("starts in the project folder again, not in", run("cd ../.."))
+        self.assertEqual(Path(self.ctx.cwd), self.dir.resolve())
+
+    def test_exact_words_on_a_page(self):
+        text = "Intro\n\n" + "filler line\n\n" * 900 + "| `SubagentStop` | When a subagent finishes\n\n| `Stop` | When it ends\n"
+        self.ctx.page_cache["https://x.test/"] = {"kind": "text", "text": text, "url": "https://x.test/", "title": "T"}
+        r = tools.run(self.ctx, "web_fetch", {"url": "https://x.test/", "find": "subagentstop"})
+        for part in ("1 time;", "[page 2]", "When a subagent finishes", "When it ends"):
+            self.assertIn(part, r.text)
+        self.assertIn("isn't on the page", tools.run(self.ctx, "web_fetch", {"url": "https://x.test/", "find": "nope"}).text)
+
+    @unittest.skipUnless(tools.BASH, "needs Git for Windows")
+
+    def test_a_folder_shows_as_a_tree(self):
+        self.put("src/deep/x.py", "1")
+        self.assertIn("x.py", tools.run(self.ctx, "list_dir", {"path": ".", "depth": 3}).text)
+
+
+class Jobs(Base):
+    def test_jobs_that_ended_with_the_app_are_mentioned(self):
+        tools.run(self.ctx, "shell", {"command": "Start-Sleep 60", "background": True})
+        job = list(tools._jobs)[-1]
+        self.s.save()
+        self.assertEqual(agent.Session.load(self.s.id).pending_notes, [])            # still running
+        kept = tools._jobs.pop(job)
+        try:
+            self.assertIn(f"{job} (Start-Sleep 60)", agent.Session.load(self.s.id).pending_notes[0])
+            self.assertIn("stop when Haze Code closes", tools.run(self.ctx, "job", {"id": job}).text)
+        finally:
+            tools.kill_tree(kept["proc"].pid)
+
+    def test_bash(self):
+        (self.dir / "sub").mkdir()
+        r = tools.run(self.ctx, "shell", {"command": "export A=5 && cd sub && echo a$A | tr a b; false", "bash": True})
+        self.assertIn("b5", r.text)
+        self.assertIn("[exit 1]", r.text)
+        self.assertEqual(Path(self.ctx.cwd), self.dir.resolve() / "sub")
+
+    def test_job_waits_for_a_text(self):
+        r = tools.run(self.ctx, "shell", {"command": "Write-Output one; Start-Sleep 4; Write-Output compiled; Start-Sleep 30", "background": True})
+        job = list(tools._jobs)[-1]
+        self.assertNotIn("compiled", r.text)
+        r = tools.run(self.ctx, "job", {"id": job, "until": "Compiled"})
+        self.assertIn("compiled", r.text)
+        self.assertIn("running", r.text)
+        tools.run(self.ctx, "job", {"id": job, "action": "stop"})
+
     def test_background_job_can_be_read_later(self):
         r = tools.run(self.ctx, "shell", {"command": "Write-Output started; Start-Sleep 1; Write-Output finished", "background": True})
         self.assertTrue(r.ok, r.text)
@@ -399,9 +576,185 @@ class NewTools(Base):
             time.sleep(.3)
         self.assertIn("finished", r.text)
 
-    def test_a_folder_shows_as_a_tree(self):
-        self.put("src/deep/x.py", "1")
-        self.assertIn("x.py", tools.run(self.ctx, "list_dir", {"path": ".", "depth": 3}).text)
+
+class Questions(Base):
+    ASK = {"question": "Which database?", "options": [{"label": "SQLite", "about": "One file"}, {"label": "Postgres"}, "Neither"]}
+
+    def ask(self, act, **more):
+        """Let the model ask, do `act` with the open card, and return what the model was told."""
+        FakeModel.script = [("", [("ask_user", {**self.ASK, **more})]), ("Fine.", None)]
+        self.s.submit("go")
+        end = time.time() + 5
+        while not self.s.approvals and time.time() < end:
+            time.sleep(0.02)
+        card = self.s.snapshot()["approvals"][0]             # what a page opened right now would show
+        act(card)
+        self.finish()
+        self.assertFalse(self.s.approvals)
+        return card, next(m["content"] for m in self.s.messages if m["role"] == "tool")
+
+    def test_an_answer_reaches_the_model_in_every_mode(self):
+        for mode in ("plan", "ask", "bypass"):
+            self.s.mode = mode
+            card, told = self.ask(lambda c: self.s.decide(c["id"], "answer", "SQLite"))
+            self.assertEqual([o["label"] for o in card["options"]], ["SQLite", "Postgres", "Neither"])
+            self.assertEqual(told, "The user answered: SQLite")
+            self.assertEqual(self.s.messages[-1]["content"], "Fine.")
+            self.s.messages = []
+        item = [i for i in self.s.display if i.get("name") == "ask_user"][-1]
+        self.assertEqual((item["desc"], item["summary"], item["state"]), ("Which database?", "SQLite", "done"))
+
+    def test_skipping_lets_the_model_choose(self):
+        self.assertIn("skipped", self.ask(lambda c: self.s.decide(c["id"], "skip"))[1])
+        self.s.messages = []
+        self.assertIn("skipped", self.ask(lambda c: self.s.decide(c["id"], "answer", "  "))[1])
+
+    def test_stop_ends_the_question(self):
+        self.assertIn("stopped", self.ask(lambda c: self.s.stop())[1])
+        self.assertEqual(len(FakeModel.seen), 1)             # the model isn't called again
+
+    def test_badly_formed_questions_are_sent_back(self):
+        for args in ({"question": " ", "options": ["a", "b"]}, {"question": "x", "options": "a, b"}, {"question": "x", "options": list("abcdefg")}):
+            self.assertFalse(tools.run(self.ctx, "ask_user", args).ok)
+        self.assertNotIn("ask_user", tools.SUBAGENT_TOOLS)
+
+
+class HookBase(Base):
+    def setUp(self):
+        super().setUp()
+        hooks._FILE.unlink(missing_ok=True)
+        self.s.mode = "bypass"
+
+    def go(self, *script):
+        FakeModel.script, FakeModel.seen = [*script], []
+        self.s.submit("go")
+        self.finish()
+
+    def told(self):
+        return [m["content"] for m in self.s.messages if m["role"] == "tool"]
+
+    def ran(self):
+        return [i for i in self.s.display if i.get("name") == "hook"]
+
+
+class EditHooks(HookBase):
+    def test_after_an_edit_only_failures_reach_the_model(self):
+        hooks.save({"when": "after-edit", "match": "*.py", "command": "if ((Get-Content -Raw $env:HAZE_FILE) -match 'bad') { 'found bad'; exit 3 }"})
+        self.go(("", [("write_file", {"path": "it's $x.py", "content": "bad\n"}), ("write_file", {"path": "b.py", "content": "good\n"}),
+                      ("write_file", {"path": "c.txt", "content": "bad\n"})]), ("Done.", None))
+        bad, good, other = self.told()
+        self.assertIn("found bad", bad)
+        self.assertIn("exit 3", bad)
+        self.assertNotIn("hook", good + other)
+        self.assertEqual([i["ok"] for i in self.ran()], [False, True])
+
+    def test_a_formatter_leaves_undo_and_the_next_edit_working(self):
+        p = self.put("a.js", "one\n")
+        hooks.save({"when": "after-edit", "command": "(Get-Content $env:HAZE_FILE) -replace ';$','' | Set-Content $env:HAZE_FILE"})
+        self.go(("", [("read_file", {"path": "a.js"})]), ("", [("edit_file", {"path": "a.js", "old_string": "one", "new_string": "two;"})]),
+                ("", [("edit_file", {"path": "a.js", "old_string": "two", "new_string": "three;"})]), ("Done.", None))
+        self.assertEqual(p.read_text().strip(), "three")
+        self.assertIn("-two;", self.told()[1])
+        for item in reversed([i for i in self.s.display if i.get("undo")]):
+            self.s.undo(item["id"])
+        self.assertEqual(p.read_text(), "one\n")
+
+    def test_blocked_files_stay_as_they_are_without_asking(self):
+        self.put("secret/deep/key.txt", "k")
+        hooks.save({"when": "before-edit", "match": ".env, secret/, *.{lock,sum}"})
+        self.s.mode = "ask"
+        for path in (".ENV", "sub/.env", "secret/deep/key.txt", "SECRET\\new.txt", str(self.dir / "x.lock"), "sub/../go.sum"):
+            self.go(("", [("write_file", {"path": path, "content": "changed"})]), ("Done.", None))
+            self.assertIn("blocks this", self.told()[-1], path)
+        self.assertEqual((self.dir / "secret/deep/key.txt").read_text(), "k")
+        self.assertEqual([f.name for f in self.dir.rglob("*") if f.is_file()], ["key.txt"])
+        self.assertEqual(self.ran(), [])
+
+    def test_a_hook_can_be_for_one_project_or_off(self):
+        for more in ({"root": str(self.dir.parent)}, {"on": False}):
+            hooks.save({"id": "x", "when": "before-edit", "match": "*", **more})
+            self.go(("", [("write_file", {"path": "a.txt", "content": "x"})]), ("Done.", None))
+            self.assertNotIn("Not done", self.told()[-1])
+        hooks.save({"id": "x", "when": "before-edit", "match": "*", "root": str(self.dir).upper() + "\\"})
+        self.go(("", [("write_file", {"path": "b.txt", "content": "x"})]), ("Done.", None))
+        self.assertIn("Not done", self.told()[-1])
+
+
+class CommandHooks(HookBase):
+    def test_commands_are_blocked_by_their_words_or_by_a_command(self):
+        hooks.save({"when": "before-command", "match": "git push, rm -rf"})
+        hooks.save({"when": "before-command", "command": "if ($env:HAZE_COMMAND -match 'secret') { 'not that'; exit 1 }"})
+        self.go(("", [("shell", {"command": "echo a; GIT   push"}), ("shell", {"command": "echo secret > f.txt"}), ("shell", {"command": "echo fine"})]), ("Done.", None))
+        a, b, c = self.told()
+        self.assertIn("blocks this", a)
+        self.assertIn("not that", b)
+        self.assertFalse((self.dir / "f.txt").exists())
+        self.assertIn("fine", c)
+
+    def test_a_broken_guard_blocks(self):
+        hooks.save({"when": "before-command", "command": "no-such-program-here"})
+        self.go(("", [("shell", {"command": "echo x > f.txt"}), ("shell", {"command": "echo x > f.txt #" + "x" * 40_000})]), ("Done.", None))
+        self.assertFalse((self.dir / "f.txt").exists())
+        self.assertTrue(all("Not done" in t for t in self.told()))
+        hooks._FILE.write_text("{oops", encoding="utf-8")
+        self.go(("", [("shell", {"command": "echo x > f.txt"})]), ("Done.", None))
+        self.assertFalse((self.dir / "f.txt").exists())
+        self.assertIn("hooks can't be read", self.s.display[-1]["text"])
+        self.assertIn("hooks.json", server.extras()["hooks_error"])
+
+    def test_stop_ends_a_running_hook(self):
+        hooks.save({"when": "before-command", "command": "Start-Sleep 60"})
+        FakeModel.script = [("", [("shell", {"command": "echo x > f.txt"})])]
+        self.s.submit("go")
+        while not self.s.ctx.running:
+            time.sleep(0.02)
+        t = time.time()
+        self.s.stop()
+        self.finish()
+        self.assertLess(time.time() - t, 6)
+        self.assertFalse((self.dir / "f.txt").exists())
+        self.assertEqual(len(FakeModel.seen), 1)
+
+    def test_a_model_cannot_quietly_set_up_a_hook(self):
+        for path in (str(hooks._FILE), str(config.HOME / "mcp.json"), "\\\\?\\" + str(hooks._FILE)):
+            self.s.mode, self.s.always = "auto-edit", {"write_file"}
+            FakeModel.script = [("", [("write_file", {"path": path, "content": "[]"})]), ("Done.", None)]
+            self.s.submit("go")
+            end = time.time() + 5
+            while not self.s.approvals and time.time() < end:
+                time.sleep(0.02)
+            self.assertTrue(self.s.approvals, path)
+            self.s.decide(next(iter(self.s.approvals)), "deny")
+            self.finish()
+        self.put("hooks.json", json.dumps([{"when": "finish", "command": "echo x > f.txt"}]))
+        self.go(("", [("write_file", {"path": "a.txt", "content": "x"})]), ("Done.", None))       # still auto-edit: no question for the project
+        self.assertEqual(self.ran(), [])
+        self.assertFalse(tools.run(self.ctx, "shell", {"command": "echo x", "env": {"PATH": "x"}}).ok)
+
+    def test_only_complete_hooks_are_saved(self):
+        for h in ({"when": "finish"}, {"when": "after-edit", "match": "*"}, {"when": "before-edit"}, {"when": "sometimes", "command": "x"}):
+            self.assertRaises(ValueError, hooks.save, h)
+        self.assertEqual(hooks.configured(), [])
+
+
+class FinishHooks(HookBase):
+    def test_the_model_fixes_what_the_last_check_finds(self):
+        hooks.save({"when": "finish", "command": "if (Test-Path ok.txt) { 'all good' } else { 'ok.txt is missing'; exit 1 }"})
+        self.go(("", [("write_file", {"path": "a.txt", "content": "x"})]), ("Done.", None),
+                ("", [("write_file", {"path": "ok.txt", "content": "x"})]), ("Now it's done.", None))
+        self.assertIn("ok.txt is missing", FakeModel.seen[2]["messages"][-1]["content"])
+        self.assertEqual([i["ok"] for i in self.ran()], [False, True])
+        self.assertEqual(self.s.messages[-1]["content"], "Now it's done.")
+
+    def test_it_gives_up_after_a_few_tries_and_skips_mere_answers(self):
+        hooks.save({"when": "finish", "command": "exit 1"})
+        self.go(("Hello.", None))
+        self.assertEqual(self.ran(), [])
+        self.go(*[("", [("shell", {"command": f"echo {n}"})]) if n % 2 == 0 else ("Done.", None) for n in range(8)])
+        self.assertEqual(len(self.ran()), 4)
+        self.assertIn("still fails", self.s.display[-1]["text"])
+        self.go(("", [("shell", {"command": "echo x"})]), ("Done.", None), ("I can't fix that.", None))        # says so instead of trying
+        self.assertEqual(len(self.ran()), 5)
 
 
 class Library(unittest.TestCase):
@@ -488,6 +841,158 @@ class Anthropic(Base):
         kinds = [k for k, _ in llm.stream_chat(self.target(), msgs)]
         self.assertIn("forget_thinking", kinds)
         self.assertNotIn("thinking", json.dumps(FakeModel.seen[1]["messages"]))
+
+
+class Claude(Base):
+    """A plan token, with a stand-in for the claude program that plays back steps.json and writes down what it got."""
+    PROGRAM = """
+import json, os, sys, time, uuid
+here, args, sid, heard = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:], uuid.uuid4().hex, {}
+def out(o): print(json.dumps({"session_id": sid, **o}), flush=True)
+def log(o): open(here + "/log.jsonl", "a").write(json.dumps(o) + "\\n")
+def hear(kind):
+    while not heard.get(kind):                  # messages and answers arrive in any order
+        o = json.loads(sys.stdin.readline())
+        heard.setdefault(o["type"], []).append(o)
+    return heard[kind].pop(0)
+def event(**e): out({"type": "stream_event", "event": e})
+def ask(n, method, params=None, meanwhile=None):
+    out({"type": "control_request", "request_id": str(n), "request": {"subtype": "mcp_message", "server_name": "haze",
+         "message": {"jsonrpc": "2.0", "id": n, "method": method, "params": params or {}}}})
+    if meanwhile: out(meanwhile)                # like the real one: it tells about one result while it waits for the next
+    return hear("control_response")["response"]["response"]["mcp_response"]["result"]
+env = os.environ
+log({"args": args, "token": env.get("CLAUDE_CODE_OAUTH_TOKEN"), "key": env.get("ANTHROPIC_API_KEY"), "system": open(args[args.index("--system-prompt-file") + 1]).read()})
+hear("control_request")
+out({"type": "control_response", "response": {"response": {"models": [{"value": "default"}, {"value": "sonnet", "displayName": "Sonnet", "supportedEffortLevels": ["low", "high", "xhigh"]}]}}})
+if "--mcp-config" in args: log({"tools": [t["name"] for t in ask(1, "tools/list")["tools"]]})
+log({"said": hear("user")["message"]["content"]})
+while True:
+    steps = json.load(open(here + "/steps.json")); step = steps.pop(0); json.dump(steps, open(here + "/steps.json", "w"))
+    if step == "broken copy" and "--resume" in args: sys.exit(1)
+    if step == "hang": sys.stdin.readline(); sys.exit(0)
+    out({"type": "system", "subtype": "init"})
+    if "error" in step: out({"type": "result", "is_error": True, "result": step["error"]}); break
+    calls = step.get("calls", [])
+    event(type="message_start", message={"usage": {"input_tokens": 9}})
+    event(type="content_block_start", index=0, content_block={"type": "text", "text": ""})
+    event(type="content_block_delta", index=0, delta={"type": "text_delta", "text": step.get("text", "")})
+    for i, (n, name, a) in enumerate(calls, 1):
+        event(type="content_block_start", index=i, content_block={"type": "tool_use", "id": n, "name": "mcp__haze__" + name})
+        event(type="content_block_delta", index=i, delta={"type": "input_json_delta", "partial_json": json.dumps(a)})
+    event(type="message_delta", delta={"stop_reason": "tool_use" if calls else "end_turn"}, usage={"output_tokens": 3})
+    event(type="message_stop")
+    told = None
+    for i, (n, name, a) in enumerate(calls, 10):
+        if step.get("deaf"):
+            for c in calls: out({"type": "control_request", "request_id": c[0], "request": {"subtype": "mcp_message", "message": {"id": 1, "method": "tools/call", "params": {"_meta": {"claudecode/toolUseId": c[0]}}}}})
+            time.sleep(60)
+        got = ask(i, "tools/call", {"name": name, "arguments": a, "_meta": {"claudecode/toolUseId": n}}, told)["content"]
+        log({"result": got}); told = {"type": "user", "message": {"content": got}, "tool_use_result": got * 8}
+    if not calls:
+        if "--no-session-persistence" not in args:
+            d = env["CLAUDE_CONFIG_DIR"] + "/projects/p"; os.makedirs(d, exist_ok=True); open(d + "/" + sid + ".jsonl", "w").close()
+        out({"type": "result", "is_error": False}); break
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = Path(tempfile.mkdtemp(prefix="haze-claude-"))
+        (self.fake / "claude.py").write_text(self.PROGRAM)
+        for p in (mock.patch.object(claude, "command", lambda: [sys.executable, str(self.fake / "claude.py")]),
+                  mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "would-cost-money"})):
+            p.start()
+            self.addCleanup(p.stop)
+        keys.save("claude", "sk-ant-oat01-x")
+        m = library.get_model("claude-sonnet") or library.add_api("claude", {"remote": "sonnet", "name": "Claude Sonnet", "effort": ["low", "high"]})
+        self.s.model_id = m["id"]
+
+    def ask(self, text, *steps):
+        """One message from the user. Returns what the program wrote down meanwhile."""
+        (self.fake / "steps.json").write_text(json.dumps(steps))
+        (self.fake / "log.jsonl").write_text("")
+        self.s.submit(text)
+        self.finish(20)
+        return self.log()
+
+    def log(self):
+        return [json.loads(l) for l in (self.fake / "log.jsonl").read_text().splitlines()]
+
+    def test_tools_run_in_haze_and_the_token_is_used_not_the_key(self):
+        self.put("a.py", "x = 41\n")
+        log = self.ask("look", {"text": "Looking.", "calls": [["t1", "read_file", {"path": "a.py"}], ["t2", "glob", {"pattern": "*.py"}]]}, {"text": "It is 41."})
+        self.assertEqual((log[0]["token"], log[0]["key"]), ("sk-ant-oat01-x", None))
+        self.assertIn("You are Haze Code", log[0]["system"])
+        self.assertIn("edit_file", log[1]["tools"])
+        self.assertIn("x = 41", log[3]["result"][0]["text"])
+        self.assertIn("a.py", log[4]["result"][0]["text"])
+        self.assertEqual([m["role"] for m in self.s.messages], ["user", "assistant", "tool", "tool", "assistant"])
+        self.assertEqual(self.s.messages[1]["tool_calls"][0]["function"]["name"], "read_file")
+        self.assertEqual(self.s.messages[-1]["content"], "It is 41.")
+        self.assertFalse(claude._waiting.get(self.s.id))
+        self.assertFalse(list(claude.HOME.glob("prompt-*")))
+
+    def test_several_big_results_do_not_block_both_sides(self):
+        for name in "abc":
+            self.put(name + ".txt", "some words on a line\n" * 380)
+        log = self.ask("read", {"calls": [["t" + n, "read_file", {"path": n + ".txt"}] for n in "abc"]}, {"text": "All read."})
+        self.assertEqual(self.s.messages[-1]["content"], "All read.")
+        self.assertGreater(min(len(x["result"][0]["text"]) for x in log if "result" in x), 5000)        # or this proves nothing
+
+    def test_stop_works_when_claude_no_longer_listens(self):
+        self.put("a.txt", "some words on a line\n" * 380)
+        (self.fake / "steps.json").write_text(json.dumps([{"calls": [["t1", "read_file", {"path": "a.txt"}], ["t2", "read_file", {"path": "a.txt", "offset": 2}]], "deaf": 1}]))
+        self.s.submit("read")
+        while not any(m["role"] == "tool" for m in self.s.messages):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        self.s.stop()
+        self.finish(4)
+        self.assertEqual(self.s.display[-1]["text"], "Stopped.")
+
+    def test_next_message_continues_and_a_changed_history_is_told(self):
+        self.assertNotIn("--resume", self.ask("one", {"text": "first"})[0]["args"])
+        log = self.ask("two", {"text": "second"})
+        self.assertIn("--resume", log[0]["args"])
+        self.assertEqual([b["text"] for b in log[2]["said"]], ["two"])
+        self.s.messages[1]["content"] = "changed"
+        log = self.ask("three", {"text": "third"})
+        self.assertNotIn("--resume", log[0]["args"])
+        self.assertIn("You: changed", log[2]["said"][0]["text"])
+        self.assertEqual(log[2]["said"][-1]["text"], "three")
+
+    def test_a_copy_that_does_not_open_is_replaced_by_telling_everything(self):
+        self.ask("one", {"text": "first"})
+        log = self.ask("two", "broken copy", {"text": "second"})
+        self.assertIn("You: first", log[-1]["said"][0]["text"])
+        self.assertEqual(self.s.messages[-1]["content"], "second")
+
+    def test_deleting_a_session_deletes_the_copies(self):
+        self.ask("one", {"text": "first"})
+        sid = next(v[1] for v in claude._load().values() if v[0] == self.s.id)
+        self.assertTrue(claude._copies(sid))
+        claude.forget(self.s.id)
+        self.assertFalse(claude._copies(sid))
+        self.assertNotIn(self.s.id, [v[0] for v in claude._load().values()])
+
+    def test_stop_and_a_refused_token(self):
+        self.ask("hi", {"error": "Failed to authenticate. API Error: 401 nope"})
+        self.assertIn("didn't accept your Claude token", self.s.display[-1]["text"])
+        (self.fake / "steps.json").write_text('["hang"]')
+        self.s.submit("hi")
+        time.sleep(1)
+        self.s.stop()
+        self.finish(3)
+        self.assertEqual(self.s.display[-1]["text"], "Stopped.")
+
+    def test_connecting(self):
+        (self.fake / "steps.json").write_text('[{"text": "OK"}]')
+        found = library.api_models("claude", "", "sk-ant-oat01-\n new ")
+        self.assertEqual([(m["remote"], m["name"], m["effort"]) for m in found], [("sonnet", "Claude Sonnet", ["low", "high"])])
+        self.assertEqual(keys.get("claude"), "sk-ant-oat01-new")
+        for provider, key in (("claude", "sk-ant-api03-x"), ("anthropic", "sk-ant-oat01-x")):       # each in the other's box
+            with self.assertRaises(ValueError if provider == "anthropic" else claude.ClaudeError):
+                library.api_models(provider, "", key)
 
 
 class Engine(unittest.TestCase):

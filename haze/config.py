@@ -8,7 +8,7 @@ import os
 import threading
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.6.0"
 
 PROJECT = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("HAZE_HOME", Path.home() / "Haze Code"))
@@ -41,6 +41,10 @@ _DEFAULTS = {
     "mcp_off": [],            # MCP servers and skills that are switched off
     "skills_off": [],
     "motion": True,           # moving glows and flames
+    "theme": "dark",
+    "font": "dyslexic",
+    "scale": 100,             # size of the whole window's content, in percent
+    "personality": "default", # how the agent talks: see agent.PERSONALITY
 }
 _lock = threading.Lock()
 _FILE = HOME / "settings.json"

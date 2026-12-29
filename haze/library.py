@@ -14,15 +14,17 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from . import config, keys, sysinfo
+from . import claude, config, keys, sysinfo
 
 _FILE = config.HOME / "models.json"
 _lock = threading.RLock()
 UA = {"User-Agent": "haze-code/1.0"}
 
-# name -> (address, how it is spoken to). "custom" is any other server that speaks the OpenAI format.
+# name -> (address, how it is spoken to). "custom" is any other server that speaks the OpenAI format, and "claude" has
+# no address: it goes through the Claude Code program (claude.py).
 PROVIDERS = {
     "anthropic": ("Anthropic", "https://api.anthropic.com", "anthropic"),
+    "claude": ("Claude plan", "", "claude"),
     "openai": ("OpenAI", "https://api.openai.com/v1", "openai"),
     "google": ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "openai"),
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai"),
@@ -332,6 +334,14 @@ def api_models(provider: str, base: str = "", key: str = "") -> list[dict]:
     if provider not in PROVIDERS:
         raise ValueError("Unknown provider.")
     title, default, style = PROVIDERS[provider]
+    if style == "claude":
+        token = claude.clean_token(key)
+        out = claude.models(token or keys.get(provider))
+        if token:
+            keys.save(provider, token)
+        return out
+    if style == "anthropic" and key.strip().startswith("sk-ant-oat"):
+        raise ValueError("That's a Claude plan token, not an API key. Choose Claude plan as the service for it.")
     base = _clean_base(base or default)
     slot = provider if provider != "custom" else "custom:" + base
     secret = key.strip() or keys.get(slot)
@@ -379,7 +389,7 @@ def _api_info(x: dict, style: str) -> dict:
 
 def add_api(provider: str, model: dict, base: str = "") -> dict:
     title, default, style = PROVIDERS[provider]
-    base = _clean_base(base or default)
+    base = _clean_base(base or default) if style != "claude" else ""
     slot = provider if provider != "custom" else "custom:" + base
     remote = str(model.get("remote") or "").strip()
     if not remote:

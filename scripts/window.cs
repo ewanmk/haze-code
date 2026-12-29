@@ -102,6 +102,7 @@ class Shell : Form
     CoreWebView2Controller pane;                // the browser pane, made the first time it is needed
     readonly Panel layer = new Panel { Visible = false };    // holds the pane: Windows would put a second web view under the first
     bool closing, asked;
+    double zoom = 1;                            // the size setting
     string State { get { return Path.Combine(Program.Home, "window.txt"); } }
 
     public Shell()
@@ -122,6 +123,7 @@ class Shell : Form
             var bar = new Rectangle(last.X + 40, last.Y + 10, last.Width - 80, 20);
             foreach (var s in Screen.AllScreens) if (s.WorkingArea.IntersectsWith(bar)) place = last;
             if (v[4] == "max") WindowState = FormWindowState.Maximized;
+            zoom = int.Parse(v[5]) / 100.0; BackColor = ColorTranslator.FromHtml(v[6]);     // the theme, before the page is there
         }
         catch (Exception) { }
         StartPosition = FormStartPosition.Manual;
@@ -150,10 +152,11 @@ class Shell : Form
             view = await env.CreateCoreWebView2ControllerAsync(Handle);
             if (closing) return;
             view.DefaultBackgroundColor = BackColor;
+            view.ZoomFactor = zoom;
             Fit();
             var web = view.CoreWebView2;
             web.Settings.AreBrowserAcceleratorKeysEnabled = false;  // no print, reload or address-bar shortcuts
-            web.Settings.IsStatusBarEnabled = false;
+            web.Settings.IsStatusBarEnabled = web.Settings.IsZoomControlEnabled = false;     // the size setting does the zooming
             web.Settings.IsNonClientRegionSupportEnabled = true;    // lets the header bar drag the window (app-region in app.css)
             web.Settings.IsPasswordAutosaveEnabled = web.Settings.IsGeneralAutofillEnabled = false;
             web.WebMessageReceived += (s, m) => { if (m.Source.StartsWith(Program.Url)) Do(m.TryGetWebMessageAsString()); };
@@ -187,6 +190,12 @@ class Shell : Form
         else if (what == "quit") Later(() => { asked = true; Close(); });
         else if (what == "stay") asked = false;
         else if (what == "top") Win32.Grab(Handle, 12);             // HTTOP: resize from the top edge
+        else if (what.StartsWith("look\t"))                        // size in percent and background colour
+        {
+            var v = what.Split('\t');
+            view.ZoomFactor = zoom = int.Parse(v[1]) / 100.0;
+            view.DefaultBackgroundColor = BackColor = ColorTranslator.FromHtml(v[2]);
+        }
         else if (what.StartsWith("pane\t")) Pane(what.Split(new[] { '\t' }, 5));
     }
 
@@ -321,7 +330,8 @@ class Shell : Form
         base.OnFormClosing(e);
         if (e.Cancel) return;
         var b = Win32.NormalPlace(Handle);
-        try { File.WriteAllText(State, string.Join(" ", b.Left, b.Top, b.Right - b.Left, b.Bottom - b.Top, WindowState == FormWindowState.Maximized ? "max" : "normal")); }
+        try { File.WriteAllText(State, string.Join(" ", b.Left, b.Top, b.Right - b.Left, b.Bottom - b.Top, WindowState == FormWindowState.Maximized ? "max" : "normal",
+            (int)Math.Round(zoom * 100), ColorTranslator.ToHtml(Color.FromArgb(BackColor.ToArgb())))); }
         catch (IOException) { }
         // Forget the web views before closing them: closing one hands the keyboard back to this window, and
         // OnGotFocus would then talk to a view that is already half gone.
