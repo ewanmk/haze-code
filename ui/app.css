@@ -561,7 +561,7 @@ body.dragging .composer { border-color: var(--accent); }
 .set-body .mono { font: 12.5px/1.55 var(--mono); }
 .set-row input { width: 230px; } .set-row input[type="number"] { width: 110px; } .set-row select { width: 190px; }
 .hint, .saved { color: var(--faint); font-size: 12.5px; margin: 0; max-width: 72ch; }
-.why { color: var(--bad-text) !important; font-size: 13px !important; margin: 0; }
+.why { color: var(--bad-text) !important; font-size: 13px !important; margin: 0; white-space: pre-line; }
 .why:empty { display: none; }
 .set-error { margin: 0; padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(var(--bad-rgb), .4); background: rgba(var(--bad-rgb), .12); color: var(--bad-text); font-size: 13.5px; }
 .cards { display: grid; gap: 8px; }

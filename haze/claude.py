@@ -28,7 +28,9 @@ _FILE = HOME / "threads.json"
 KEEP = 30                       # saved conversations per session: enough to rewind a good way back
 PREFIX = "mcp__haze__"          # what Claude Code puts in front of the names of tools it was lent
 MISSING = ("Claude Code isn't installed on this PC, and a Claude token only works with it. "
-           "Get it from https://claude.com/claude-code, then try again.")
+           "To install it, open PowerShell, paste this line and press Enter:\nirm https://claude.ai/install.ps1 | iex\n"
+           "Then try again here. You don't have to open Claude Code or sign in to it. The Claude desktop app isn't enough.")
+WHOLE = 108                     # characters in a plan token. Only used to explain a refused one, never to refuse it
 _lock = threading.RLock()
 _waiting: dict[str, list] = {}  # session -> processes that wait for the results of tool calls
 
@@ -45,7 +47,10 @@ def program() -> str:
     places = [Path(found)] if found else []
     if found:
         places.insert(0, Path(found).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe")
-    places.append(Path.home() / ".local" / "bin" / "claude.exe")
+    # where its installers put it: a program that was already open, like this one, doesn't see a changed PATH
+    places += [Path.home() / ".local" / "bin" / "claude.exe",
+               Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "claude.exe",
+               Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"]
     exe = next((p for p in places if p.suffix.lower() == ".exe" and p.is_file()), None)
     if not exe:
         raise ClaudeError(MISSING)
@@ -74,17 +79,22 @@ def environment(token: str = "") -> dict:
 
 
 def make_token() -> None:
-    """Open a terminal with `claude setup-token`. It stays open, because the token is shown only once."""
+    """Open a terminal with `claude setup-token`. It stays open, because the token is shown only once. It is wide, because
+    Claude Code before 2.1.352 broke the token in two in a narrow one, and then half of it is easily left behind."""
     exe = program().replace("'", "''")
-    subprocess.Popen(["powershell", "-NoLogo", "-NoProfile", "-NoExit", "-Command", f"& '{exe}' setup-token"], env=environment(),
+    subprocess.Popen(["conhost.exe", "powershell", "-NoLogo", "-NoProfile", "-NoExit", "-Command",
+                      f"mode con: cols=150 lines=40; & '{exe}' setup-token"], env=environment(),
                      cwd=Path.home(), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
 def clean_token(text: str) -> str:
-    token = re.sub(r"\s+", "", text)                         # a terminal breaks the long line when it's copied
-    if token.startswith("sk-ant-api"):
+    text = re.sub(r"\s+", "", text)                          # a terminal breaks the long line when it's copied
+    if text.startswith("sk-ant-api"):
         raise ClaudeError("That's an API key, not a plan token. Choose Anthropic as the service for it.")
-    return token
+    token = re.search(r"sk-ant-oat[\w-]+", text)             # without quotes, or a "CLAUDE_CODE_OAUTH_TOKEN=" in front
+    if text and not token:
+        raise ClaudeError("That isn't a Claude token. It's a long line that starts with sk-ant-oat.")
+    return token[0] if token else ""
 
 
 class Run:
@@ -255,8 +265,11 @@ class Run:
 
 def _plain(text: str) -> str:
     text = text.strip()
-    if re.search(r"authenticat|not logged in|/login|\b401\b", text, re.I):
-        return f"Anthropic didn't accept your Claude token. Make a new one with Get a token, in Settings, Models.\n{text[:300]}"
+    if re.search(r"API Error: 403\b", text):                  # refused before anyone looked at the token
+        return ("Anthropic refused the connection from this PC (error 403). Your token may be fine: a VPN, a firewall or this network can be "
+                f"blocking it. Try another network, such as a phone hotspot.\n{text[:300]}")
+    if re.search(r"authenticat|not logged in|/login|\b401\b", text, re.I):       # its own advice, to sign in, is wrong here
+        return "Anthropic didn't accept your Claude token. Paste it again in Settings, Models, in case part of it was cut off. If that doesn't help, make a new one with Get a token."
     return text[:600] or "Claude Code ran into a problem and didn't say what it was."
 
 
@@ -412,6 +425,8 @@ def chat(t, messages, schemas, *, cancel=None, think=True, effort=None, **_):
 
 def models(token: str) -> list[dict]:
     """Check a token with one tiny message and list the plan's models."""
+    if not token:                                             # Claude Code would answer that you have to sign in
+        raise ClaudeError("Paste your Claude token first. One you made on another PC works here too, and you don't have to sign in to Claude Code.")
     run = Run(token, "haiku", "Reply with: OK", thinking=False)
     late = threading.Event()
     timer = threading.Timer(60, late.set)
@@ -424,6 +439,11 @@ def models(token: str) -> list[dict]:
                 pass
         except Cancelled:
             raise ClaudeError("Claude Code didn't answer within a minute. Check your internet connection and try again.")
+        except ClaudeError as e:
+            if "didn't accept" in str(e) and len(token) < WHOLE:
+                raise ClaudeError(f"Only part of your Claude token arrived: {len(token)} characters, and a whole one has {WHOLE}. "
+                                  "Copy all of it, also when it goes over two lines, and paste it again.")
+            raise
     finally:
         timer.cancel()
         run.close()

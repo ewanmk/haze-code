@@ -344,7 +344,7 @@ function apiForm() {
   if (p.id === "custom") f.append(base);
   if (!p.local) f.append(key);
   const go = el("button", "btn primary", "Show its models"), say = el("p", "why");
-  if (plan) f.append(el("p", "hint", "Uses your own Pro or Max plan instead of an API key. Get a token opens a window where you sign in to Claude; copy the token it shows and paste it here. It lasts a year. Claude Code has to be installed."));
+  if (plan) f.append(el("p", "hint", "Uses your own Pro or Max plan instead of an API key. Paste your token here. A token from another PC of yours works too, without signing in on this one. No token yet? Get a token opens a window where you sign in to Claude and copy one. It lasts a year. Claude Code has to be installed."));
   f.append(el("p", "hint", p.local ? "It has to be running already. Nothing leaves this PC."
     : plan ? "The token is encrypted by Windows for your account and only given to Claude Code. Your messages and the files Claude reads go to Anthropic and count toward your plan's limits."
     : `The key is encrypted by Windows for your account and only ever sent to ${p.id === "custom" ? "that address" : p.name}. When you use one of its models, your messages and the files it reads go there too, and it may cost money.`),

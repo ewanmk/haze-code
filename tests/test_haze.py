@@ -1084,6 +1084,7 @@ while True:
     def test_stop_and_a_refused_token(self):
         self.ask("hi", {"error": "Failed to authenticate. API Error: 401 nope"})
         self.assertIn("didn't accept your Claude token", self.s.display[-1]["text"])
+        self.assertNotIn("login", self.s.display[-1]["text"])                         # Claude Code's own advice doesn't fit here
         (self.fake / "steps.json").write_text('["hang"]')
         self.s.submit("hi")
         time.sleep(1)
@@ -1091,11 +1092,41 @@ while True:
         self.finish(3)
         self.assertEqual(self.s.display[-1]["text"], "Stopped.")
 
+    def test_claude_code_is_found_right_after_installing(self):
+        home = Path(tempfile.mkdtemp())
+        with mock.patch.object(claude.shutil, "which", return_value=None), mock.patch.object(claude.Path, "home", return_value=home), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(home / "L"), "APPDATA": str(home / "R")}):
+            with self.assertRaisesRegex(claude.ClaudeError, r"install\.ps1 \| iex\n.*don't have to open Claude Code or sign in"):
+                claude.program()
+            for place in ("R/npm/node_modules/@anthropic-ai/claude-code/bin", "L/Microsoft/WinGet/Links", ".local/bin"):
+                exe = home / place / "claude.exe"
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+                self.assertEqual(Path(claude.program()), exe)
+
+    def test_connecting_says_what_is_wrong(self):
+        whole = "sk-ant-oat01-" + "a" * 95
+        for key, answer, says in ((whole[:60], "Failed to authenticate. API Error: 401 bad", "Only part of your Claude token arrived: 60 characters"),
+                                  (whole, "Failed to authenticate. API Error: 401 bad", "didn't accept your Claude token"),
+                                  (whole, "Failed to authenticate. API Error: 403 Forbidden", "refused the connection from this PC"),
+                                  (whole[:60], "API Error: 403 Request not allowed", "refused the connection from this PC")):
+            (self.fake / "steps.json").write_text(json.dumps([{"error": answer}]))
+            with self.assertRaisesRegex(claude.ClaudeError, says):
+                library.api_models("claude", "", key)
+
     def test_connecting(self):
         (self.fake / "steps.json").write_text('[{"text": "OK"}]')
+        keys.save("claude", "")
+        with self.assertRaisesRegex(claude.ClaudeError, "Paste your Claude token first.*don't have to sign in"):
+            library.api_models("claude", "", " ")
         found = library.api_models("claude", "", "sk-ant-oat01-\n new ")
         self.assertEqual([(m["remote"], m["name"], m["effort"]) for m in found], [("sonnet", "Claude Sonnet", ["low", "high"])])
         self.assertEqual(keys.get("claude"), "sk-ant-oat01-new")
+        for pasted in ('"sk-ant-oat01-a_b-c"', "export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-a_b-c", " sk-ant-oat01-a_b\r\n-c\n"):
+            self.assertEqual(claude.clean_token(pasted), "sk-ant-oat01-a_b-c")
+        with self.assertRaisesRegex(claude.ClaudeError, "starts with sk-ant-oat"):
+            library.api_models("claude", "", "the code from the sign-in page")
+        self.assertEqual(keys.get("claude"), "sk-ant-oat01-new")                      # what was saved stays
         for provider, key in (("claude", "sk-ant-api03-x"), ("anthropic", "sk-ant-oat01-x")):       # each in the other's box
             with self.assertRaises(ValueError if provider == "anthropic" else claude.ClaudeError):
                 library.api_models(provider, "", key)

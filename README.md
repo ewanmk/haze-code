@@ -17,7 +17,8 @@ well: they are 44 GB together and off by default. The installer isn't signed, so
   (Ollama, LM Studio, your own). Keys are encrypted by Windows for your account and only sent to that service.
 - **Your Claude plan** (Pro, Max and up), with a token instead of an API key. It needs
   [Claude Code](https://claude.com/claude-code) installed: Haze Code runs it in the background and lends it its own tools, so
-  permissions and undo work as always. Use your own token and don't share it. Anthropic doesn't allow offering a Claude
+  permissions and undo work as always. On another PC of yours, install Claude Code (the terminal version, not only the desktop
+  app) and paste the same token: you don't have to sign in there. Use your own token and don't share it. Anthropic doesn't allow offering a Claude
   login in an app for other people without its approval, so take this option out before you publish Haze Code.
 - **A download** from Hugging Face. It shows which sizes fit on your graphics card.
 - **A .gguf file** you already have.
