@@ -69,7 +69,7 @@ function onEvent(ev) {
     case "engine": S.data.engine = ev; delete ev.t; renderEngine(); refreshSettings(); return;
     case "eye": return;
     case "browser": browserAsked(ev); return;
-    case "download": S.data.downloads[ev.model] = ev.job; if (ev.job && ev.job.state === "done") refreshState(); else refreshSettings(); return;
+    case "download": S.data.downloads[ev.model] = ev.job; if (ev.job && ev.job.state === "done") refreshState(); else { refreshSettings(); renderEngine(); } return;
     case "sessions": refreshState(); return;
   }
   if (ev.t === "busy" && !ev.busy) finished(ev.s);
@@ -200,7 +200,7 @@ function sessionIntro() {
   const m = currentModel(), warm = m && (m.provider === "api" || S.data.engine.state === "ready" && S.data.engine.model === m.id);
   const box = el("div", "session-intro"); box.dataset.intro = "1";
   box.append(el("span", "mark"), el("h2", null, baseName(S.snap.root)),
-    el("p", null, !m ? "There's no model yet." : warm ? `${m.name} is ready.` : `${m.name} loads with your first message.`));
+    el("p", null, !m ? "There's no model yet." : warm ? `${m.name} is ready.` : m.provider !== "api" && !m.downloaded ? `${m.name} isn't downloaded yet.` : `${m.name} loads with your first message.`));
   if (!m) { const b = el("button", "btn primary", "Add a model"); b.onclick = () => openSettings("models"); box.append(b); $("#thread").append(box); return; }
   const list = el("div", "starters");
   for (const t of STARTERS) { const b = el("button", null, t); b.onclick = () => { input.value = t; autosize(); input.focus(); }; list.append(b); }
@@ -710,12 +710,16 @@ function currentModel() {
   const id = S.snap ? S.snap.model : S.data.settings.model;
   return S.data.models.find(m => m.id === id);
 }
+function downloadState(m) {
+  const all = S.data.downloads, job = [all[m.id], all.engine].find(j => j && j.state === "running");
+  return job ? `Downloading \u00b7 ${job.total ? Math.min(99, Math.floor(100 * job.done / job.total)) : 0}%` : "Not downloaded";
+}
 function renderEngine() {
   const e = S.data.engine, m = currentModel(), online = m && m.provider === "api";
   const words = { idle: "Not loaded", loading: `Loading${e.elapsed ? " \u00b7 " + e.elapsed + "s" : ""}`, ready: "Ready", error: "Failed to load" };
   const state = online ? (m.has_key ? "ready" : "error") : m && e.model && e.model !== m.id ? "idle" : e.state;
   $("#engineLed").className = "led " + (m ? state : "");
-  $("#engineState").textContent = !m ? "No model yet" : online ? (!m.has_key ? "Needs an API key" : m.on_this_pc ? "On this PC" : "Online") : words[state] || state;
+  $("#engineState").textContent = !m ? "No model yet" : online ? (!m.has_key ? "Needs an API key" : m.on_this_pc ? "On this PC" : "Online") : m.downloaded ? words[state] || state : downloadState(m);
   $("#engineName").textContent = m ? m.name : "Add a model";
   $("#engineMeta").textContent = !m ? "" : online ? (m.on_this_pc ? m.service : `Your chats go to ${m.service === "Claude plan" ? "Anthropic" : m.service}`)
     : [m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");

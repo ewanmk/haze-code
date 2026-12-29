@@ -1,10 +1,11 @@
-"""Build dist/Haze Code (the app folder) and dist/Haze Code.zip (the same folder, for sharing).
+"""Build dist/Haze Code (the app folder), dist/Haze Code.zip (the same folder) and dist/Haze Code Setup.exe (its installer).
 
     python scripts/build_exe.py [output folder]
 
 The folder holds a small exe, the app's own files and a trimmed copy of the Python running this script, so the
 PC it runs on needs neither Python nor any packages. Everything lies there in plain sight: an exe that carries
-other programs inside itself and unpacks them is what made Windows Defender suspicious. The window is window.cs around WebView2, the web view built into Windows 11.
+other programs inside itself and unpacks them is what made Windows Defender suspicious. The installer is an ordinary Inno
+Setup one (installer.iss); without Inno Setup on the PC (winget install JRSoftware.InnoSetup) it is left out. The window is window.cs around WebView2, the web view built into Windows 11.
 webview2/ holds Microsoft's two connector files for it. The C# compiler comes with Windows.
 """
 import ast
@@ -107,6 +108,20 @@ def compile_window(exe: Path, change=lambda source: source):
         sys.exit(r.stdout + r.stderr)
 
 
+def installer(out: Path) -> str:
+    tools = [Path(os.environ.get(v, "")) / sub / "Inno Setup 6" / "ISCC.exe" for v, sub in
+             (("LOCALAPPDATA", "Programs"), ("ProgramFiles(x86)", ""), ("ProgramFiles", ""))]
+    iscc = next((t for t in tools if t.is_file()), None)
+    if not iscc:
+        return "no installer: Inno Setup 6 isn't on this PC (winget install JRSoftware.InnoSetup)"
+    r = subprocess.run([str(iscc), "/Qp", f"/DVersion={version()}", f"/DRoot={ROOT}", f"/DOut={out}", str(ROOT / "scripts" / "installer.iss")],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("The installer couldn't be built:\n" + r.stdout + r.stderr)
+    setup = out / "Haze Code Setup.exe"
+    return f"{setup}  {setup.stat().st_size / 1e6:.1f} MB" + ("\n" + r.stdout.strip() if "Warning" in r.stdout else "")
+
+
 def main():
     out = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist"
     data, app = payload(), out / "Haze Code"
@@ -128,6 +143,7 @@ def main():
             z.write(f, f.relative_to(out))
     print(f"{app}  {sum(f.stat().st_size for f in files) / 1e6:.1f} MB in {len(files)} files, "
           f"zip {(out / 'Haze Code.zip').stat().st_size / 1e6:.1f} MB, version {version()}")
+    print(installer(out))
 
 
 if __name__ == "__main__":

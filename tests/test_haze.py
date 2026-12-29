@@ -1,6 +1,7 @@
 """Offline tests: no model, no internet. Run:  python -m unittest discover tests"""
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -13,7 +14,7 @@ from unittest import mock
 os.environ["HAZE_HOME"] = tempfile.mkdtemp(prefix="haze-test-")
 os.environ["HAZE_PORT"] = "17870"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import agent, claude, config, engine, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
+from haze import agent, claude, config, engine, firstrun, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -773,6 +774,111 @@ class Library(unittest.TestCase):
         self.assertNotIn("made-up-key-123", json.dumps(library.public(library.get_model(m["id"]))))
         library.remove(m["id"])
         self.assertNotIn("openai", keys.names())
+
+
+class FirstRun(unittest.TestCase):
+    """Models ticked in the installer. The internet is a small server here that can drop the line."""
+    BODY = b"GGUF" + b"x" * 3_000_000
+
+    class Net(BaseHTTPRequestHandler):
+        asked, drop = [], 0
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            at = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+            self.asked.append((self.path, at))
+            body = FirstRun.BODY[at:]
+            self.send_response(206 if at else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if type(self).drop:
+                type(self).drop -= 1
+                body = body[:1_500_000]
+            self.wfile.write(body)
+
+    def setUp(self):
+        for m in library.catalog():
+            library.remove(m["id"], delete_files=True)
+        library.downloads.jobs.clear()
+        self.Net.asked, self.Net.drop = [], 0
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.Net)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        real = library.fetch
+        local = lambda url, *a: real(url.replace("https://huggingface.co", f"http://127.0.0.1:{httpd.server_port}"), *a)      # noqa: E731
+        self.engine = mock.Mock(side_effect=lambda: library.downloads.run("engine", lambda job: None))
+        for p in (mock.patch.object(library, "fetch", local), mock.patch.object(library, "describe", lambda p: {"ctx": 4096, "params": "256x23B MoE", "tools": True}),
+                  mock.patch.object(engine, "install", self.engine), mock.patch.object(firstrun, "PAUSE", 0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tick(self, *ids):
+        firstrun._FILE.write_text("\r\n".join(ids) + "\r\n", encoding="utf-8")
+
+    def run_it(self):
+        firstrun.start().join(20)
+        return [m["id"] for m in library.catalog() if m["downloaded"]]
+
+    def test_nothing_ticked_means_nothing_happens(self):
+        self.assertIsNone(firstrun.start())
+        self.tick("something-else")
+        self.assertIsNone(firstrun.start())
+        self.assertEqual(library.catalog(), [])
+        self.engine.assert_not_called()
+
+    def test_ticked_models_arrive_small_one_first_after_dropped_lines(self):
+        self.Net.drop = 2
+        self.tick("qwen4-35b-a3b", "deepseek-v4-pro-9b")
+        self.assertEqual(self.run_it(), ["deepseek-v4-pro-9b", "qwen4-35b-a3b"])
+        self.engine.assert_called_once()
+        self.assertFalse(firstrun._FILE.exists())
+        self.assertIn("9B", self.Net.asked[0][0])
+        self.assertTrue(all(r["revision"] in "".join(p for p, _ in self.Net.asked) for r in firstrun.recommended()))
+        self.assertTrue(any(at > 0 for _, at in self.Net.asked))                      # carried on, not from the start
+        for m, r in zip(library.catalog(), firstrun.recommended()):
+            self.assertEqual(Path(m["path"]).read_bytes(), self.BODY)
+            self.assertEqual((m["params"], m["ctx"], m["size_gb"], m["tools"]), (r["params"], r["ctx"], r["size_gb"], True))      # the list's own words win
+        self.assertIsNone(firstrun.start())
+
+    def test_no_internet_is_tried_again_at_the_next_start(self):
+        self.tick("deepseek-v4-pro-9b")
+        with mock.patch.object(library, "fetch", side_effect=OSError("offline")):
+            self.assertEqual(self.run_it(), [])
+        self.assertEqual(firstrun.wanted(), ["deepseek-v4-pro-9b"])
+        self.assertEqual(self.run_it(), ["deepseek-v4-pro-9b"])
+
+    def test_cancelled_or_removed_models_stay_away(self):
+        def cancel(url, dest, job, tell):
+            library.downloads.cancel("deepseek-v4-pro-9b")
+            return False
+        self.tick("deepseek-v4-pro-9b", "qwen4-35b-a3b")
+        self.assertEqual(server.state()["waiting"], ["deepseek-v4-pro-9b", "qwen4-35b-a3b"])
+        with mock.patch.object(library, "fetch", cancel), mock.patch.object(engine, "install", side_effect=lambda: firstrun.drop("qwen4-35b-a3b")):
+            self.assertEqual(self.run_it(), [])
+        self.assertEqual(server.state()["waiting"], [])
+        self.assertIsNone(firstrun.start())
+
+    def test_a_model_that_is_already_here_is_kept_as_it_is(self):
+        mine = {**firstrun.recommended()[0], "name": "Mine", "ctx": 40960}
+        library.put(mine)
+        for f in mine["files"].values():
+            p = config.MODELS / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"GGUF mine")
+        self.tick(mine["id"])
+        self.run_it()
+        self.assertEqual((self.Net.asked, library.get_model(mine["id"])["name"], library.get_model(mine["id"])["ctx"]), ([], "Mine", 40960))
+
+    def test_the_installer_names_the_same_models(self):
+        text = (config.PROJECT / "scripts" / "installer.iss").read_text(encoding="utf-8")
+        for r in firstrun.recommended():
+            self.assertIn(f'"{r["id"]}"', text)
+            self.assertRegex(text, re.escape(r["name"]) + r": .*\(" + re.escape(str(r["size_gb"])) + " GB")
+        self.assertEqual(text.count("Flags: unchecked"), text.count('\nName: "desktop"') + text.count('\nName: "models'))
+        self.assertIn("UsePreviousTasks=no", text)
 
 
 class Skills(Base):

@@ -18,7 +18,7 @@ def main():
     if sys.stdout is None or sys.stderr is None:             # no console: keep what would have been printed
         out = open(config.LOGS / "app.log", "w", encoding="utf-8", buffering=1)
         sys.stdout, sys.stderr = sys.stdout or out, sys.stderr or out
-    from . import agent, engine, mcp, server, tools
+    from . import agent, engine, firstrun, mcp, server, tools
     from .bus import bus
     atexit.register(engine.shutdown)
     atexit.register(tools.stop_background)
@@ -31,6 +31,7 @@ def main():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{config.PORT}/"
     print(f"Haze Code on {url}", flush=True)
+    firstrun.start()
     if "--no-window" in sys.argv:
         try:
             threading.Event().wait()

@@ -1,0 +1,25 @@
+[
+ {
+  "id": "deepseek-v4-pro-9b",
+  "name": "DeepSeek-V4-Pro Qwen3.5 9B",
+  "repo": "prithivMLmods/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-MTP-GGUF",
+  "revision": "bf2c836de4f307c242e2212ae824f22f8ba504d9",
+  "files": {
+   "model": "deepseek-v4-pro-qwen3.5-9b/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q6_K.gguf",
+   "mmproj": "deepseek-v4-pro-qwen3.5-9b/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.mmproj-bf16.gguf"
+  },
+  "quant": "Q6_K", "params": "9B dense", "kind": "dense", "size_gb": 8.5, "ctx": 32768, "vision": true, "thinking": true,
+  "blurb": "Fast, and can see images. An uncensored version: it refuses less than the original.",
+  "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+ },
+ {
+  "id": "qwen4-35b-a3b",
+  "name": "Qwen4 35B-A3B",
+  "repo": "OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",
+  "revision": "97480906a94b213702957732d5ddd62aa19fc510",
+  "files": {"model": "qwen4-35b-a3b/gguf/Qwen4-35B-A3B-OBLITERATED-Q4_K_M.gguf"},
+  "quant": "Q4_K_M", "params": "35B MoE, 3B active", "kind": "moe", "size_gb": 35.5, "ctx": 65536, "vision": false, "thinking": true,
+  "blurb": "The better all-rounder, for PCs with a lot of memory. An uncensored version: it refuses less than the original.",
+  "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+ }
+]

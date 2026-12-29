@@ -3,7 +3,13 @@
 A coding agent for Windows that works with your own models: ones that run on your PC, or ones you reach with an
 API key. It reads and edits files, runs commands, searches the web, looks at images and tests pages in a built-in browser.
 
-**Start it:** unzip `Haze Code.zip`, keep the folder together, and open `Haze Code.exe` in it. Nothing else to install.
+## [Download Haze Code for Windows](https://github.com/ewanmk/haze-code/releases/latest/download/Haze.Code.Setup.exe)
+
+Open the file you downloaded (9 MB). It needs no administrator. You can tick two recommended local models to download as
+well: they are 44 GB together and off by default. The installer isn't signed, so Windows may warn you about it: choose
+**More info**, then **Run anyway**.
+
+**Without installing:** unzip `Haze Code.zip`, keep the folder together, and open `Haze Code.exe` in it.
 
 **Give it a model** in Settings > Models. It comes with none:
 
@@ -105,6 +111,6 @@ mistake at <https://www.microsoft.com/wdsi/filesubmission>.
   (runs llama.cpp), `browser.py`, `mcp.py`, `skills.py`, `server.py`
 - `ui/` the window: `art.js` paints the glows and the fire, `controls.js` is the menus, effort and search, `settings.js`, `browser.js`
 - `scripts/window.cs` is the app window itself: a frameless window around WebView2, which is part of Windows 11
-- `python launch.pyw` runs it from this folder, `python scripts/build_exe.py` builds `dist/` (both need Python 3.12)
+- `python launch.pyw` runs it from this folder, `python scripts/build_exe.py` builds `dist/` (both need Python 3.12; the installer also needs Inno Setup 6)
 - `python tests/run.py` runs the tests (no model or internet needed)
 - `%USERPROFILE%\Haze Code` has your models, sessions, logs and settings

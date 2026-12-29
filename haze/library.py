@@ -486,12 +486,13 @@ class Downloads:
                 if dest.is_file():
                     job["done"] += dest.stat().st_size
                     continue
-                url = f"https://huggingface.co/{m['repo']}/resolve/main/{urllib.parse.quote(rel.split('/', 1)[1])}"
+                url = f"https://huggingface.co/{m['repo']}/resolve/{m.get('revision', 'main')}/{urllib.parse.quote(rel.split('/', 1)[1])}"
                 if not fetch(url, dest, job, lambda: self.tell(model_id)):
                     return
             facts = describe(config.MODELS / m["files"]["model"])           # now the file itself can say what it is
             entry = next(x for x in _load() if x["id"] == model_id)
-            put({**entry, **{k: v for k, v in facts.items() if k not in ("files", "parts")}})
+            facts = {k: v for k, v in facts.items() if k not in ("files", "parts")}
+            put({**facts, **entry} if m.get("revision") else {**entry, **facts})        # recommended.json knows its models better
         self.run(model_id, work)
 
     def cancel(self, key: str):

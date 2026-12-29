@@ -281,10 +281,11 @@ function modelList() {
   const list = el("div", "cards"), e = S.data.engine, chosen = currentModel(); list.id = "modelList";
   for (const m of S.data.models) {
     const c = el("div", "card" + (chosen && chosen.id === m.id ? " on" : "")), top = el("div", "card-top"), api_ = m.provider === "api", live = e.model === m.id, job = S.data.downloads[m.id];
+    const waits = !m.downloaded && !job && S.data.waiting.includes(m.id);           // ticked in the installer, not its turn yet
     const k = n => n >= 1e6 ? n / 1e6 + "M" : Math.round(n / 1024) + "k";
     top.append(el("b", null, m.name), chosen && chosen.id === m.id ? el("span", "tag live", "In use") : "");
     const act = el("div", "acts end");
-    if (!m.downloaded && !(job && job.state === "running")) act.append(m.repo ? button(`Download ${m.size_gb} GB`, () => api("/api/download", { model: m.id }), "btn small") : el("small", "why", "The file has moved or was deleted"));
+    if (!m.downloaded && !waits && !(job && job.state === "running")) act.append(m.repo ? button(`Download ${m.size_gb} GB`, () => api("/api/download", { model: m.id }), "btn small") : el("small", "why", "The file has moved or was deleted"));
     if (m.downloaded && (!chosen || chosen.id !== m.id)) act.append(button("Use", () => useModel(m), "btn small primary"));
     if (live && e.state === "ready") act.append(button("Unload", () => api("/api/engine/unload", {}), "btn small"));
     if (live && e.state === "loading") act.append(el("small", null, "Loading"));
@@ -296,6 +297,7 @@ function modelList() {
     if (api_ && !m.has_key) c.append(el("p", "why", `${m.service} needs a ${m.service === "Claude plan" ? "token" : "key"}. Connect it again under Add a model.`));
     if (m.tools === false) c.append(el("p", "why", "This model wasn't made for using tools, so it may struggle to edit files and run commands."));
     if (job && job.state === "running") c.append(progress(job, m.id));
+    if (waits) c.append(line(el("small", null, "Downloads next"), button("Cancel", async () => { await api("/api/download/cancel", { model: m.id }); await refreshState(); }, "link")));
     if (job && job.state === "error") c.append(el("p", "why", job.error));
     if (live && e.state === "error") c.append(el("p", "why", "It didn't load. The Engine tab in the side panel has the details."));
     if (Set_.edit === m.id) c.append(modelForm(m));

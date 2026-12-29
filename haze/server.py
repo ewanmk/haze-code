@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import agent, browser, claude, config, engine, hooks, keys, library, mcp, skills, sysinfo, tools, window
+from . import agent, browser, claude, config, engine, firstrun, hooks, keys, library, mcp, skills, sysinfo, tools, window
 from .bus import bus
 
 TOKEN = secrets.token_urlsafe(24)
@@ -46,6 +46,7 @@ def state():
         "engine": engine.main.status(),
         "eye": engine.eye.status(),
         "downloads": library.downloads.jobs,
+        "waiting": firstrun.wanted(),
         "machine": sysinfo.summary(),
         "sessions": agent.sessions.listing(),
         "engine_installed": engine.SERVER_EXE.is_file(),
@@ -252,6 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if path == "/api/download/cancel":
             library.downloads.cancel(b["model"])
+            firstrun.drop(b["model"])
             return self._json({"ok": True})
         if path == "/api/sysinfo/refresh":
             sysinfo.get(refresh=True)
@@ -326,6 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             if (engine.main.model or {}).get("id") == b["id"]:
                 engine.main.unload()
             library.downloads.cancel(b["id"])
+            firstrun.drop(b["id"])
             library.remove(b["id"], bool(b.get("files")))
             return {"ok": True}
         raise ValueError("unknown action")
