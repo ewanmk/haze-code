@@ -149,7 +149,7 @@ const PAGES = {
       h("Personality", "How the agent talks to you. Its code and its facts stay the same. Open sessions pick it up with your next message."),
       choices("Personality", VOICES, s.personality, v => save({ personality: v }))];
   },
-  models: () => [h("Models"), engineRow(), modelList(), addModel()],
+  models: () => [h("Models"), engineRow(), fastRow(), modelList(), addModel()],
   instructions() {
     const s = S.data.settings, x = Set_.x, own = field("textarea", s.instructions, "For example: use TypeScript, keep answers short, never touch the config folder", "short");
     const sys = field("textarea", s.system_prompt || x.prompt, "System prompt", "mono"), state = el("span", "saved", s.system_prompt ? "Yours is in use" : "The built-in one is in use");
@@ -274,6 +274,17 @@ function engineRow() {
   if (job && job.state === "running") c.append(progress(job, "engine"));
   else c.append(line(button(`Download ${Set_.x.engine_mb} MB`, async () => { await api("/api/engine/install", {}); }, "btn primary")));
   if (job && job.error) c.append(el("p", "why", job.error));
+  return c;
+}
+
+/* Basalt: a second engine that only RTX 50 cards can use, offered with the model made for it */
+function fastRow() {
+  const f = S.data.fast;
+  if (!f) return null;
+  const c = el("div", "card notice-card");
+  c.append(el("b", null, "Your graphics card can run Qwen4 35B several times faster"),
+    el("p", null, `Basalt is an engine made for RTX 50 cards. Haze Code downloads it from its page on GitHub, and ${f.name} from Hugging Face. Your other models stay as they are.`),
+    line(button(`Download ${f.size_gb} GB`, async () => { await api("/api/engine/fast", {}); await refreshState(); showSettings("models"); }, "btn primary")));
   return c;
 }
 

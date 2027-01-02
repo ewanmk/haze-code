@@ -22,7 +22,9 @@ well: they are 44 GB together and off by default. The installer isn't signed, so
 - **A download** from Hugging Face. It shows which sizes fit on your graphics card.
 - **A .gguf file** you already have.
 
-Models on your PC run on [llama.cpp](https://github.com/ggml-org/llama.cpp), which Haze Code offers to download once.
+Models on your PC run on [llama.cpp](https://github.com/ggml-org/llama.cpp), which Haze Code offers to download once. With an
+RTX 50 card, Settings > Models also offers Qwen4 35B on [Basalt](https://github.com/jesdga95/basalt), an engine made for those
+cards: the same model, several times faster.
 
 ## Your messages
 
@@ -44,7 +46,9 @@ files back), or **branch** off into a new session. Changes made by commands can'
 ## Effort
 
 Low, Medium, High and Max set how long the model may think (400, 1,500 and 5,000 tokens, then no limit), how long
-a reply can be, and how carefully it is told to check its work. More effort is slower, not always better.
+a reply can be, and how carefully it is told to check its work. Qwen4 learned levels of thinking of its own, so it gets those instead.
+At High and Max, a local model also looks at a bigger change a second time when it's done, with only your request and the new code in
+view, and fixes what it finds. More effort is slower, not always better.
 
 ## Appearance
 
@@ -59,6 +63,7 @@ card stays free for the model.
 
 - Every tool result is capped, and says so when something was left out.
 - References and web pages open one small piece at a time.
+- A local model keeps the end of each thought, where it decides, so it doesn't work out the same thing twice.
 - Old tool output is cleared at 60% of the context, and the chat is summarised at 80%.
 - Broad research goes to a sub-agent that returns only a short report.
 - A `HAZE.md` file in your project (rules, commands, notes) is read at the start of each session.
@@ -108,9 +113,10 @@ mistake at <https://www.microsoft.com/wdsi/filesubmission>.
 ## Working on it
 
 - `haze/` the agent: `agent.py` (loop, modes, context), `tools.py`, `library.py` (models), `llm.py` (APIs), `engine.py`
-  (runs llama.cpp), `browser.py`, `mcp.py`, `skills.py`, `server.py`
+  (runs llama.cpp), `basalt.py` (the engine for RTX 50 cards), `browser.py`, `mcp.py`, `skills.py`, `server.py`
 - `ui/` the window: `art.js` paints the glows and the fire, `controls.js` is the menus, effort and search, `settings.js`, `browser.js`
 - `scripts/window.cs` is the app window itself: a frameless window around WebView2, which is part of Windows 11
 - `python launch.pyw` runs it from this folder, `python scripts/build_exe.py` builds `dist/` (both need Python 3.12; the installer also needs Inno Setup 6)
 - `python tests/run.py` runs the tests (no model or internet needed)
+- `bench/` measures how well the agent works, with about 100 tasks that hidden tests score. It runs on a rented machine, not on your PC
 - `%USERPROFILE%\Haze Code` has your models, sessions, logs and settings

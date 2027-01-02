@@ -24,7 +24,7 @@ import zipfile
 from collections import deque
 from pathlib import Path
 
-from . import config, library, sysinfo
+from . import basalt, config, library, sysinfo
 from .library import downloads, get_model
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -73,11 +73,17 @@ def _pid_alive(pid: int) -> bool:
             return False
     out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True, creationflags=NO_WINDOW)
-    return "llama-server" in out.stdout.lower()
+    return "llama-server" in out.stdout.lower() or "basalt" in out.stdout.lower()
+
+
+def _kill(pid: int) -> None:
+    """End a server and what it started (Basalt is a few processes)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=NO_WINDOW)
 
 
 class Server:
-    """One llama-server process."""
+    """One llama-server process, or Basalt for the models made for it."""
 
     def __init__(self, name: str, port: int):
         self.name = name
@@ -130,6 +136,8 @@ class Server:
     # ---- launch -------------------------------------------------------
     def build_args(self, m: dict, eye=False, tuned=True) -> list[str]:
         """tuned=False leaves out the options that a model or driver might refuse to start with."""
+        if basalt.runs(m):
+            return basalt.command(m, self.port, API_KEY, gpu_margin(), slot_count(m))
         cores = sysinfo.physical_cores()
         slots = 1 if eye else slot_count(m)
         ctx = 8192 if eye else m["ctx"] + (16384 if slots > 1 else 0)
@@ -163,8 +171,7 @@ class Server:
         try:
             pid = int(self.pid_file.read_text())
             if _pid_alive(pid):
-                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
-                               creationflags=NO_WINDOW)
+                _kill(pid)
                 time.sleep(1.0)
         except Exception:
             pass
@@ -175,8 +182,10 @@ class Server:
             raise ValueError(f"unknown model {model_id}")
         if not m["downloaded"]:
             raise ValueError(f"{m['name']} is not downloaded yet")
-        if not SERVER_EXE.is_file():
-            raise ValueError("The engine that runs local models isn't installed yet. Install it under Settings, Models.")
+        if basalt.runs(m) and not basalt.supported():
+            raise ValueError(f"{m['name']} needs an NVIDIA RTX 50 card.")
+        if not SERVER_EXE.is_file() or basalt.runs(m) and not basalt.ready():             # Basalt uses a library of llama.cpp's download
+            raise ValueError("The engine that runs this model isn't installed yet. Install it under Settings, Models.")
         with self.lock:
             if self.model and self.model["id"] == model_id and self.state in ("loading", "ready"):
                 return
@@ -191,13 +200,15 @@ class Server:
 
     def _boot(self, m, eye):
         self._kill_stale()
-        for tuned in (True, False):
+        fast = basalt.runs(m)
+        for tuned in (True,) if fast else (True, False):
             args = self.build_args(m, eye=eye, tuned=tuned)
             with open(self.log_path, "w", encoding="utf-8") as log:
-                log.write("> " + " ".join(args) + "\n\n")
+                log.write("> " + " ".join(args).replace(API_KEY, "***") + "\n\n")
                 log.flush()
                 proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
-                                        creationflags=NO_WINDOW, cwd=str(config.BIN))
+                                        creationflags=NO_WINDOW, cwd=str(basalt.FOLDER if fast else config.BIN),
+                                        env=basalt.environment() if fast else None)
             with self.lock:
                 if self.model is not m:   # superseded while starting
                     proc.kill()
@@ -215,7 +226,7 @@ class Server:
             if self.proc is not proc:   # unloaded on purpose
                 return
             tail = self.log_tail(25)
-            if tuned and not eye:
+            if tuned and not eye and not fast:
                 self.notes.append("The fast settings failed to start, so this model is running in a slower safe mode.")
                 continue
             with self.lock:
@@ -233,7 +244,7 @@ class Server:
             try:
                 req = urllib.request.Request(self.url + "/health", headers={"Authorization": "Bearer " + API_KEY})
                 with urllib.request.urlopen(req, timeout=2) as r:
-                    if r.status == 200:
+                    if r.status == 200 and json.loads(r.read() or b"{}").get("loaded", True):      # Basalt answers before it is done
                         return True
             except urllib.error.HTTPError:
                 pass
@@ -243,6 +254,7 @@ class Server:
                 self._emit()
                 last_emit = time.time()
             time.sleep(0.5)
+        _kill(proc.pid)
         proc.kill()
         return False
 
@@ -251,6 +263,8 @@ class Server:
             p, self.proc = self.proc, None
             self.state, self.model, self.started = "idle", None, 0.0
         if p and p.poll() is None:
+            if p.args[0] == str(basalt.EXE):
+                _kill(p.pid)
             p.terminate()
             try:
                 p.wait(10)

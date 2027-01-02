@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import agent, browser, claude, config, engine, firstrun, hooks, keys, library, mcp, skills, sysinfo, tools, window
+from . import agent, basalt, browser, claude, config, engine, firstrun, hooks, keys, library, mcp, skills, sysinfo, tools, window
 from .bus import bus
 
 TOKEN = secrets.token_urlsafe(24)
@@ -50,6 +50,7 @@ def state():
         "machine": sysinfo.summary(),
         "sessions": agent.sessions.listing(),
         "engine_installed": engine.SERVER_EXE.is_file(),
+        "fast": not library.get_model(basalt.MODEL["id"]) and basalt.supported() and {k: basalt.MODEL[k] for k in ("name", "size_gb")},
     }
 
 
@@ -247,6 +248,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if path == "/api/flash":
             window.flash()
+            return self._json({"ok": True})
+        if path == "/api/engine/fast":
+            if not library.get_model(basalt.MODEL["id"]):
+                library.put(basalt.MODEL)
+            if not engine.SERVER_EXE.is_file():                     # it brings NVIDIA's cuBLAS, which Basalt needs too
+                engine.install()
+            library.downloads.start(basalt.MODEL["id"])
             return self._json({"ok": True})
         if path == "/api/download":
             library.downloads.start(b["model"])

@@ -14,7 +14,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from . import claude, config, keys, sysinfo
+from . import basalt, claude, config, keys, sysinfo
 
 _FILE = config.HOME / "models.json"
 _lock = threading.RLock()
@@ -476,11 +476,13 @@ class Downloads:
 
     def start(self, model_id: str):
         m = get_model(model_id)
-        if not m or m["downloaded"] or not m.get("repo"):
+        if not m or m["downloaded"] and not (basalt.runs(m) and not basalt.ready()) or not m.get("repo"):
             return
 
         def work(job):
             job["total"] = int(m["size_gb"] * 1e9)
+            if basalt.runs(m) and not basalt.ready() and not basalt.install(job, fetch, lambda: self.tell(model_id)):
+                return
             for rel in [*m["files"].values(), *m.get("parts", [])]:
                 dest = config.MODELS / rel
                 if dest.is_file():
@@ -489,6 +491,8 @@ class Downloads:
                 url = f"https://huggingface.co/{m['repo']}/resolve/{m.get('revision', 'main')}/{urllib.parse.quote(rel.split('/', 1)[1])}"
                 if not fetch(url, dest, job, lambda: self.tell(model_id)):
                     return
+            if basalt.runs(m):                                              # not a GGUF file, and the entry says it all
+                return
             facts = describe(config.MODELS / m["files"]["model"])           # now the file itself can say what it is
             entry = next(x for x in _load() if x["id"] == model_id)
             facts = {k: v for k, v in facts.items() if k not in ("files", "parts")}

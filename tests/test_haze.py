@@ -15,7 +15,7 @@ from unittest import mock
 os.environ["HAZE_HOME"] = tempfile.mkdtemp(prefix="haze-test-")
 os.environ["HAZE_PORT"] = "17870"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import agent, claude, config, engine, firstrun, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
+from haze import agent, basalt, claude, config, engine, firstrun, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -1211,6 +1211,72 @@ class Engine(unittest.TestCase):
             for free, margin in ((11455, 480), (8570, 3365)):
                 with mock.patch.object(engine.sysinfo, "gpu_live", return_value=[{"used": 3000, "free": free}]):
                     self.assertEqual(engine.gpu_margin(), margin)
+
+
+    def test_qwen4_gets_its_own_template(self):
+        base = {"ctx": 4096, "kind": "moe", "params": {}}
+        with mock.patch.object(engine, "gpu_margin", return_value=500):
+            ours, other = (engine.main.build_args({**base, "path": f"C:/m/{n}"}) for n in ("My-Qwen4-35B-x.gguf", "gemma.gguf"))
+        self.assertTrue(Path(ours[ours.index("--chat-template-file") + 1]).is_file())
+        self.assertNotIn("--no-reasoning-preserve", ours)
+        self.assertIn("--no-reasoning-preserve", other)
+
+
+class Basalt(unittest.TestCase):
+    """The second engine. Its program is never started here."""
+    M = {**basalt.MODEL, "path": "C:/m/x.basalt", "downloaded": True}
+
+    def zipped(self, *names):
+        f = Path(tempfile.mkdtemp(prefix="haze-zip-")) / "a.zip"
+        with zipfile.ZipFile(f, "w") as z:
+            for n in names:
+                z.writestr(n, n)
+        return f
+
+    def test_the_file_decides_which_engine_runs_it(self):
+        self.assertTrue(basalt.runs(basalt.MODEL))
+        self.assertFalse(any(basalt.runs(m) for m in [*firstrun.recommended(), {}, None, {"provider": "api"}]))
+
+    def test_settings_go_into_a_file_and_the_key_stays_out_of_it(self):
+        with mock.patch.object(engine, "gpu_margin", return_value=1234):
+            args = engine.main.build_args(self.M)
+        text = Path(args[args.index("--config") + 1]).read_text(encoding="utf-8")
+        m = json.loads(text)["models"][0]
+        self.assertEqual((m["model"], m["vram-reserve-mib"], m["max-context"], m["max-running"]), ("C:/m/x.basalt", 1234, 65536, 2))
+        self.assertNotIn(engine.API_KEY, text)
+        self.assertEqual(args[-1], engine.API_KEY)
+
+    def test_requests_leave_out_what_it_does_not_know(self):
+        for m, left in ((self.M, False), ({"files": {"model": "x.gguf"}}, True)):
+            with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
+                list(llm.stream_chat(llm.Target("http://x", "local", "k", m), [], None, think_limit=900))
+            body = sent.call_args[0][2]
+            self.assertEqual(("id_slot" in body, "cache_prompt" in body, "model" in body), (left, left, not left))
+            self.assertEqual(body["thinking_budget_tokens"], 900)
+
+    def test_needs_the_right_card_and_an_installed_engine(self):
+        with mock.patch.object(engine, "get_model", return_value=self.M):
+            for cc, why in (("8.9", "RTX 50"), ("12.0", "isn't installed")):
+                with mock.patch.object(basalt.sysinfo, "get", return_value={"gpus": [{"cc": cc}]}), self.assertRaisesRegex(ValueError, why):
+                    engine.main.load("x")
+
+    def test_unpacking_drops_the_outer_folder_and_stays_inside(self):
+        to = Path(tempfile.mkdtemp(prefix="haze-to-"))
+        basalt.unpack(self.zipped("basalt-v1/bin/basalt.exe", "basalt-v1/uv.lock"), to)
+        basalt.unpack(self.zipped("uv.exe", "uvx.exe"), to)
+        self.assertEqual(sorted(p.relative_to(to).as_posix() for p in to.rglob("*") if p.is_file()), ["bin/basalt.exe", "uv.exe", "uv.lock", "uvx.exe"])
+        with self.assertRaises(OSError):
+            basalt.unpack(self.zipped("../evil.exe", "b.exe"), to)
+
+    def test_a_damaged_download_is_not_installed(self):
+        def fetch(url, dest, job, tell):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"cut short")
+            return True
+        with self.assertRaisesRegex(OSError, "damaged"):
+            basalt.install({}, fetch, lambda: None)
+        self.assertFalse(basalt.ready())
+        self.assertFalse(basalt.install({}, lambda *a: False, lambda: None))          # cancelled
 
 
 class Llm(unittest.TestCase):

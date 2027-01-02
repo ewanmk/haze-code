@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from . import engine, keys
+from . import basalt, engine, keys
 
 
 @dataclass
@@ -168,6 +168,8 @@ def _openai(t, messages, tools, *, params=None, cancel=None, slot=0, think=True,
         if think and think_limit:
             body["thinking_budget_tokens"] = min(think_limit, max_tokens * 3 // 4)           # the answer needs room too
         body.update(params or {})
+        if basalt.runs(t.model):
+            body = basalt.request(body)
     else:
         body["model"] = t.model["remote"]                # no length limit: each provider knows its models' own
     if tools:
@@ -211,11 +213,11 @@ def _openai(t, messages, tools, *, params=None, cancel=None, slot=0, think=True,
     if not tool_calls and t.style == "local":
         text, tool_calls = extract_text_tool_calls(text)
     msg = {"role": "assistant", "content": text}
-    if tool_calls:
-        msg["tool_calls"] = tool_calls
     thought = "".join(reasoning).strip()
     if t.style == "local" and thought and effort != "low":
         msg["reasoning_content"] = thought if len(thought) <= THOUGHT_END + 20 else "[...] " + thought[-THOUGHT_END:]
+    if tool_calls:
+        msg["tool_calls"] = tool_calls
     yield "done", {"message": msg, "reasoning": "".join(reasoning), "usage": usage, "finish": finish,
                    "timings": timings or _timed(usage.get("completion_tokens"), first or started)}
 
