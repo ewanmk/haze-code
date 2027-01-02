@@ -853,16 +853,17 @@ class FirstRun(unittest.TestCase):
     BODY = b"GGUF" + b"x" * 3_000_000
 
     class Net(BaseHTTPRequestHandler):
-        asked, drop = [], 0
+        asked, drop, ranges = [], 0, True
 
         def log_message(self, *a):
             pass
 
         def do_GET(self):
-            at = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+            at, end = (self.ranges and self.headers.get("Range") or "bytes=0-")[6:].split("-")
+            at = int(at)
             self.asked.append((self.path, at))
-            body = FirstRun.BODY[at:]
-            self.send_response(206 if at else 200)
+            body = FirstRun.BODY[at:int(end) + 1 if end else None]
+            self.send_response(206 if self.ranges else 200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if type(self).drop:
@@ -874,7 +875,7 @@ class FirstRun(unittest.TestCase):
         for m in library.catalog():
             library.remove(m["id"], delete_files=True)
         library.downloads.jobs.clear()
-        self.Net.asked, self.Net.drop = [], 0
+        self.Net.asked, self.Net.drop, self.Net.ranges = [], 0, True
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), self.Net)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
@@ -914,6 +915,23 @@ class FirstRun(unittest.TestCase):
             self.assertEqual(Path(m["path"]).read_bytes(), self.BODY)
             self.assertEqual((m["params"], m["ctx"], m["size_gb"], m["tools"]), (r["params"], r["ctx"], r["size_gb"], True))      # the list's own words win
         self.assertIsNone(firstrun.start())
+
+    def test_a_big_file_comes_in_pieces_over_several_connections(self):
+        file, job = Path(tempfile.mkdtemp()) / "big.bin", {"state": "running", "done": 0, "total": 0, "speed": 0}
+        body = os.urandom(len(self.BODY))
+        get = lambda: library.fetch("https://huggingface.co/big", file, job, lambda: None)      # noqa: E731
+        with mock.patch.object(FirstRun, "BODY", body), mock.patch.object(library, "PIECE", 100_001), mock.patch.object(library.time, "sleep"):
+            file.with_suffix(".bin.part").write_bytes(body[:250_000])            # of an earlier try
+            self.assertTrue(get())
+            self.assertEqual(file.read_bytes(), body)
+            self.assertEqual(sorted({at for _, at in self.Net.asked}), [250_000 + i * 100_001 for i in range(28)])
+            self.assertEqual((job["done"], job["total"]), (len(body), len(body)))
+            self.Net.ranges = False                                               # a server that can only send all of it
+            file.with_suffix(".bin.part").write_bytes(b"old")
+            self.assertTrue(get())
+            self.assertEqual(file.read_bytes(), body)
+            self.Net.ranges, job["state"] = True, "cancelled"
+            self.assertFalse(get())
 
     def test_no_internet_is_tried_again_at_the_next_start(self):
         self.tick("deepseek-v4-pro-9b")

@@ -12,6 +12,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import basalt, claude, config, keys, sysinfo
@@ -420,21 +422,57 @@ def public(m: dict) -> dict:
 
 # --- downloads (resumable) ------------------------------------------------------
 
+LINES, PIECE = 8, 16 << 20    # a big file comes over this many connections at once, in pieces of this size
+
+
+def _piece(url: str, first: int, last: int) -> bytes:
+    """Bytes first to last of a file."""
+    for again in range(3, -1, -1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Range": f"bytes={first}-{last}"}), timeout=60) as r:
+                data = r.read() if r.status == 206 else b""
+            if len(data) == last - first + 1:
+                return data
+        except OSError:
+            pass
+        if again:
+            time.sleep(2)
+    raise OSError("The connection dropped before the file was complete. Press Download again to carry on.")
+
+
+def _pieces(url: str, have: int, total: int):
+    """The rest of a file from byte `have`, in order, over several connections. A server often limits each one: Hugging Face gave
+    2 MB/s over one and 60 over six."""
+    pool, waiting = ThreadPoolExecutor(LINES), deque()
+    try:
+        while have < total or waiting:
+            while have < total and len(waiting) < LINES + 4:            # so at most 200 MB wait in memory
+                last = min(have + PIECE, total) - 1
+                waiting.append(pool.submit(_piece, url, have, last))
+                have = last + 1
+            yield waiting.popleft().result()
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def fetch(url: str, dest: Path, job: dict, tell) -> bool:
     """Download one file, carrying on from where an earlier try stopped. False when cancelled."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
     have = part.stat().st_size if part.exists() else 0
-    req = urllib.request.Request(url, headers={**UA, **({"Range": f"bytes={have}-"} if have else {})})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        if r.status != 206:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Range": f"bytes={have}-"}), timeout=60) as r:
+        ranges = r.status == 206
+        if not ranges:
             have = 0
         total = int(r.headers.get("Content-Length", 0)) + have
         job["total"] = max(job["total"], job["done"] + total)
         start = job["done"] + have
         job["done"], t0, last = start, time.time(), 0.0
+        many = ranges and total - have > 4 * PIECE
+        if many:
+            r.close()
         with open(part, "ab" if have else "wb") as f:
-            while chunk := r.read(1 << 20):
+            for chunk in _pieces(url, have, total) if many else iter(lambda: r.read(1 << 20), b""):
                 if job["state"] != "running":
                     return False
                 f.write(chunk)
