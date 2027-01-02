@@ -344,7 +344,13 @@ function stackList() {
     if (Set_.stack === k.id) c.append(stackForm(k));
     list.append(c);
   }
-  if (S.data.stacks.length) d.append(list);
+  if (S.data.pair) {
+    const c = el("div", "card notice-card"), p = S.data.pair;
+    c.append(el("b", null, `${p.name} checks what Qwen4 builds`), el("p", null, "Haze Code was tested with this pair. Both run on Basalt."),
+      line(button(`Download ${p.size_gb} GB`, async () => { await api("/api/stacks/pair", {}); await refreshState(); showSettings("models"); }, "btn primary")));
+    list.append(c);
+  }
+  if (list.children.length) d.append(list);
   if (Set_.stack === "new") { const c = el("div", "card"); c.append(stackForm({ id: "", name: "", roles: { build: (have[0] || {}).id } })); d.append(c); }
   else if (have.length > 1) d.append(line(button("New stack", () => { Set_.stack = "new"; redrawStacks(); })));
   else d.append(el("p", "hint", "You need two downloaded models for a stack."));

@@ -44,6 +44,7 @@ def state():
         "version": config.VERSION,
         "settings": {**settings, "model": stacks.usable(settings["model"])},
         "stacks": stacks.catalog(),
+        "pair": stacks.offered() and {k: basalt.CHECKER[k] for k in ("name", "size_gb")},
         "roles": [{"id": r, "name": name, "about": about} for r, (name, about, _) in stacks.ROLES.items()],
         "models": [library.public(m) for m in library.catalog()],
         "engine": engine.main.status(),
@@ -221,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self._models(parts[2], b))
         if path == "/api/stacks/save":
             return self._json(stacks.put(b.get("name", ""), b.get("roles") or {}, b.get("id", "")))
+        if path == "/api/stacks/pair":
+            return self._json(stacks.take_offer())
         if path == "/api/stacks/remove":
             stacks.remove(b["id"])
             return self._json({"ok": True})

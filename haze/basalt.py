@@ -29,6 +29,15 @@ MODEL = {                      # offered under Settings, Models on PCs with such
     "vision": False, "thinking": True, "tools": True, "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
     "blurb": "The same model on Basalt, an engine made for RTX 50 cards. 2 to 4 times faster, but it takes longer to load.",
 }
+CHECKER = {                    # offered under Settings, Models, Stacks to who has the model above
+    "id": "muse-glimmer-1.5-30b", "name": "Muse Glimmer 1.5 30B", "repo": "florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt",
+    "revision": "22c14a8dfce4b619308b1623782a3b3e0906342d",
+    "files": {"model": "muse-glimmer-1.5-30b/Muse-Glimmer-1.5-30B-STQ-2.50bpw-Attn3.00.basalt"},
+    "quant": "STQ 2.5-bit", "params": "30B dense", "kind": "dense", "size_gb": 13.3, "ctx": 65536, "ctx_max": 131072,
+    "vision": False, "thinking": True, "tools": True, "sampling": {},
+    "basalt": {"spec": 0, "vram-reserve-mib": 600},           # without its draft model, or it doesn't fit on 12 GB
+    "blurb": "A strong coder that is slower than Qwen4. Made to check another model's work in a stack.",
+}
 FOLDER = config.HOME / f"basalt-{VERSION}"
 EXE = FOLDER / "bin" / ("basalt.exe" if os.name == "nt" else "basalt")
 DONE = FOLDER / "installed"    # written last, so a half-finished install is never used

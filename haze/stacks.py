@@ -13,7 +13,7 @@ import re
 import threading
 import uuid
 
-from . import config, library
+from . import basalt, config, library
 
 _FILE = config.HOME / "stacks.json"
 _lock = threading.RLock()
@@ -97,6 +97,18 @@ def put(name: str, roles: dict, stack_id="") -> dict:
             stacks[at] = entry
         _save(stacks)
     return entry
+
+
+def offered() -> bool:
+    """Whether Settings offers the pair that was measured: the fast Qwen4 builds, Muse Glimmer checks."""
+    return bool(library.get_model(basalt.MODEL["id"]) and not library.get_model(basalt.CHECKER["id"]) and basalt.supported())
+
+
+def take_offer() -> dict:
+    library.put(basalt.CHECKER)
+    library.downloads.start(basalt.CHECKER["id"])
+    pair = {"build": basalt.MODEL["id"], "check": basalt.CHECKER["id"]}
+    return next((s for s in _load() if s["roles"] == pair), None) or put("Qwen4 + Glimmer", pair)
 
 
 def remove(stack_id: str):
