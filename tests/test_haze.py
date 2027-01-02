@@ -1177,6 +1177,7 @@ class Stacks(Base):
         self.assertEqual(self.used, ["one", "two"])                            # and no check by the same model afterwards
         told = FakeModel.seen[3]["messages"]
         self.assertIn("did not finish", told[0]["content"])
+        self.assertIn("If the request is a question", told[0]["content"])
         self.assertIn("Maybe it is 2.", told[1]["content"])
         self.assertEqual(self.s.display[-1]["text"], "Wrote it.")
         self.assertIn("You got stuck", self.s.pending_notes[-1])

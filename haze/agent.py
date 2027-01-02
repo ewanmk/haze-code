@@ -145,6 +145,7 @@ Another model of the user's stack worked on this request, went in circles and di
 2. What it changed is still in the files. Keep what is right, put back what isn't.
 3. Find the cause by running code: a small script that shows the problem is worth more than reading on. Then make the change early and improve it, rather than reading everything first.
 4. Run the project's tests for the part you changed, and delete your scratch files.
+If the request is a question and asks for no change, then change nothing: read what is still missing and answer it.
 Finish with the complete answer to the user, as if it were the only one they read. Don't write about the other model."""
 
 BRIEF = "[Brief of the earlier part of this session]"
