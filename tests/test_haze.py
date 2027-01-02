@@ -1108,6 +1108,38 @@ class Stacks(Base):
         self.assertIn("add() adds now.", told)
         self.assertEqual(self.used[-1], "one")
 
+    def test_the_architect_plans_and_the_builder_builds(self):
+        sid = stacks.put("Planned", {"build": "one", "plan": "two"})["id"]
+        self.s.model_id, self.s.mode = sid, "ask"
+        self.s.set_mode("plan")
+        FakeModel.script = [("1. a.py: add(a, b)", [])]
+        self.s.submit("write add")
+        self.finish()
+        self.assertEqual(self.used, ["two"])
+        self.assertTrue(self.s.snapshot()["plan"])
+        self.s.before_plan = "bypass"
+        FakeModel.script = self.build[:]
+        self.s.build_plan()
+        self.finish()
+        self.assertEqual(self.used[1:], ["one"])
+        sent = json.dumps(FakeModel.seen[1]["messages"])
+        self.assertIn("1. a.py: add(a, b)", sent)                              # the plan itself, word for word
+        self.assertIn("Plan mode is off", sent)
+        self.assertEqual((self.s.mode, self.s.plan), ("bypass", ""))
+        with self.assertRaises(RuntimeError):
+            self.s.build_plan()
+
+    def test_planning_every_request(self):
+        sid = stacks.put("Planned", {"build": "one", "plan": "two"})["id"]
+        self.s.model_id = sid
+        FakeModel.script = [("1. Do it.", [])] + self.build
+        with mock.patch.object(agent, "AUTO_PLAN", True):
+            self.s.submit("go")
+            self.finish()
+        self.assertEqual(self.used, ["two", "one"] if len(self.used) == 2 else ["one", "two", "one"])
+        self.assertIn("1. Do it.", FakeModel.seen[1]["messages"][-1]["content"])
+        self.assertNotIn("write_file", json.dumps(FakeModel.seen[0]["tools"]))
+
     def test_an_answer_needs_no_checker(self):
         FakeModel.script = [("42.", [])]
         self.s.submit("what is 6 * 7?")

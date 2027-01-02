@@ -41,12 +41,13 @@ EFFORT = {
                          "change, and review your own result critically before you answer."),
 }
 REVIEW_AT = ("high", "max")   # effort levels where a local model's finished change is compared with the request once more
+AUTO_PLAN = False             # the architect of a stack plans every request before the builder starts
 CHECK_TRIES = 2               # how often the automatic checks send the model back to work
 STAGE_LINES = 3               # smaller changes don't go to the other models of a stack
 STAGE_STEPS = 40
 REVIEW_LINES, REVIEW_STEPS = 12, 20      # smaller changes don't need it; steps for putting right what it found
 SAVED = ("model_id", "mode", "think", "effort", "title", "created", "updated", "messages", "display", "todo",
-         "pending_notes", "system", "calib", "personality")
+         "pending_notes", "system", "calib", "personality", "plan", "before_plan")
 
 # How the agent talks to the user (Settings, Appearance). It never touches the work itself.
 PERSONALITY = {
@@ -115,6 +116,13 @@ SUB_SYSTEM = """You are a research sub-agent for Haze Code, working on the user'
 Project root: {root}"""
 
 REVIEWER = """You check another programmer's finished change against the request. Go through the request point by point, with every rule, example and special case in it, and work out what the new code really does for each. Report only real mistakes: something asked for that is missing or wrong, a case where the code gives a wrong result, something that worked before and is broken now. No style remarks, no extras, no guesses about things you can't see. Reply with a short numbered list: what goes wrong, with an input that shows it. If nothing is wrong, reply with only: OK"""
+
+PLAN = ("Plan mode: research and read only. Do not edit files or run commands that change anything. Read the code the request touches first, and ask about "
+        "anything the request leaves open that would change the plan. Finish with a plan another developer could build from without asking you: one line on the "
+        "approach, then numbered steps. Each step names the file, the function or element with its exact signature, and what it does in the special cases the "
+        "request mentions. Name existing code to reuse. The last step is how to check it: what to run and what should come out. No code blocks longer than a signature.")
+PLANNED = ("Plan mode is off: you can change files again. If I ask you to build the plan, put its steps in `todo`, do them in order, and check each against the plan. "
+           "Where the code turns out different from what the plan expects, follow the code and tell me at the end.")
 
 STAGE = """
 
@@ -260,6 +268,8 @@ class Session:
         self.schema_chars = tools.SCHEMA_CHARS
         self.role = "build"           # whose turn it is, when a stack is chosen
         self.worker = ""              # the model of that role
+        self.plan = ""                # the last plan made in Plan mode, until it is built
+        self.before_plan = ""         # the mode Plan mode was switched on from
         self.aside = None             # the conversation with the builder, while another model of the stack works
         self.ctx = ToolCtx(self)
 
@@ -322,7 +332,7 @@ class Session:
 
     def snapshot(self):
         return {**self.brief(), "model": self.model_id, "mode": self.mode, "think": self.think,
-                "effort": self.effort, "display": self.display, "todo": self.todo, "cwd": self.ctx.cwd,
+                "effort": self.effort, "display": self.display, "todo": self.todo, "plan": bool(self.plan), "cwd": self.ctx.cwd,
                 "context": self.context_info(), "approvals": [a["public"] for a in self.approvals.values()]}
 
     # ---- events ---------------------------------------------------------
@@ -342,15 +352,17 @@ class Session:
     def set_mode(self, mode):
         if mode not in MODES or mode == self.mode:
             return
+        if mode == "plan":
+            self.before_plan = self.mode
+        note_before = [PLANNED] if self.mode == "plan" and self.plan else []
         self.mode = mode
         if mode != "bypass":              # bypass is a per-session choice, never the default for new ones
             config.save_settings(mode=mode)
-        note = {"plan": "Plan mode: research and read only. Do not edit files or run commands that change anything. Finish with a plan short "
-                        "enough to scan: the approach you recommend (not every option), the files to change, existing code to reuse, and how to test it.",
+        note = {"plan": PLAN,
                 "ask": "Ask mode: edits and commands need the user's approval.",
                 "auto-edit": "Auto-edit mode: file edits run without asking; commands still need approval.",
                 "bypass": "Bypass mode: all tools run without asking. Be careful with destructive commands."}[mode]
-        self.pending_notes.append(note)
+        self.pending_notes = [n for n in self.pending_notes if n not in (PLAN, PLANNED)] + note_before + [note]
         self.emit("session", {"mode": mode})
         self.save()
 
@@ -468,7 +480,7 @@ class Session:
                 except Exception as e:
                     stuck.append(f"{i['desc']}: {e}")
         left = sorted({i["desc"] for i in edits if i.get("undo")})
-        self.display, self.messages, self.todo = self.display[:at], history, []
+        self.display, self.messages, self.todo, self.plan = self.display[:at], history, [], ""
         self.pending_notes, self.personality = [], ""
         if left:
             self.pending_notes.append("I went back to this earlier point in our conversation. These files still have changes "
@@ -603,7 +615,7 @@ class Session:
             summary = "(earlier messages were dropped without a summary)"
         self.personality = ""
         plan = "".join(f"\n{n}. {t['text']} ({t['status'].replace('_', ' ')})" for n, t in enumerate(self.todo, 1))
-        prefix = f"{BRIEF}\n{summary}\n" + (f"\nYour plan (todo):{plan}\n" if plan else "") + "[End of brief]\n\n"
+        prefix = f"{BRIEF}\n{summary}\n" + (f"\nYour plan (todo):{plan}\n" if plan else "") + (f"\nThe agreed plan:\n{self.plan}\n" if self.plan else "") + "[End of brief]\n\n"
         tail = msgs[cut:]
         if anchor is not None:
             first = dict(anchor)
@@ -788,6 +800,7 @@ class Session:
             self.title = re.sub(r"\s+", " ", text).strip()[:60] or "Image"
             bus.publish("sessions", {})
         shown = self.add_display({"kind": "user", "text": text, "images": images})
+        self.role = "plan" if self.mode == "plan" else "build"
         if not self._ensure_model():
             return
         if not self.system or not self.messages:
@@ -796,7 +809,13 @@ class Session:
         notes = self.pending_notes + self._news()
         self.pending_notes = []
         if self.mode == "plan" and not any(n.startswith("Plan mode") for n in notes):
-            notes = notes + ["Plan mode is on: read and research only, then give a plan. Do not edit or run changing commands."]
+            notes = notes + ["Plan mode is on: read and research only, then give the whole plan again with what changed. Do not edit or run changing commands."]
+        if AUTO_PLAN and self.role == "build":
+            plan = self._plan_first(told or text)
+            if self.cancel.is_set() or not self._ensure_model():
+                return
+            if plan:
+                notes = notes + [f"Another developer read the code and made this plan for the request below. Where they differ, the request counts:\n{plan}"]
         body = ("\n\n".join(f"[Haze note] {n}" for n in notes) + "\n\n" if notes else "") + (told or text)
         if self.personality in REMINDER:
             body += "\n\n" + REMINDER[self.personality]
@@ -815,6 +834,10 @@ class Session:
         for left in range(HOOK_TRIES, -1, -1):
             self.changed = False
             said = self._check(self._loop(self.messages, schemas, slot=0, depth=0), schemas, since)
+            if self.role == "plan":
+                self.plan = said or self.plan
+                self.emit("session", {"plan": bool(self.plan)})
+                return
             if said and left == HOOK_TRIES:
                 after = self._stages(since)
                 found = "" if after else self._second_look(told or text, since)
@@ -825,12 +848,34 @@ class Session:
                 if found:
                     self.messages.append({"role": "user", "content": found})
                     said = self._check(self._loop(self.messages, schemas, slot=0, depth=0, max_steps=REVIEW_STEPS), schemas, since)
+            if said and self.changed and self.plan:
+                self.plan = ""
+                self.emit("session", {"plan": False})
             failed = self._finish_hooks() if said and self.changed else ""      # nothing to check after a mere answer
             if not failed or not self._ensure_model():
                 return
             if left:
                 self.messages.append({"role": "user", "content": failed})
         self.notice(f"Your hook still fails after {HOOK_TRIES} tries to fix it, so it stopped here.")
+
+    def _plan_first(self, asked) -> str:
+        planner = stacks.model_for(self.model_id, "plan")
+        if planner == stacks.model_for(self.model_id):
+            return ""
+        with self._as(planner, ["plan"]):
+            self.add_display({"kind": "stage", "roles": ["plan"], "model": self.model().get("name", ""), "text": ""})
+            if not self._ensure_model():
+                return ""
+            self._build_system()
+            self.messages.append({"role": "user", "content": f"[Haze note] {PLAN}\n\n{asked}"})
+            return self._loop(self.messages, tools.schemas(tools.SUBAGENT_TOOLS), slot=0, depth=0, max_steps=STAGE_STEPS) or ""
+
+    def build_plan(self):
+        """Carry out the plan from Plan mode, in the mode the session had before it."""
+        if self.busy or not self.plan:
+            raise RuntimeError("There is no plan to build.")
+        self.set_mode(self.before_plan if self.before_plan in MODES[1:] else "ask")
+        self.submit("Build the plan.")
 
     # ---- what happens to a finished change ------------------------------
     def _changes(self, since) -> tuple[dict, dict, str]:
