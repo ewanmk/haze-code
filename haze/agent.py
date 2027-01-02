@@ -547,7 +547,8 @@ class Session:
         return int((n + self.schema_chars) * self.calib) + imgs * IMAGE_TOKENS
 
     def ctx_limit(self):
-        return self.model().get("ctx") or 32768
+        m, st = self.model(), engine.main.status()
+        return (st["ctx"] if st["model"] and st["model"] == m.get("id") else 0) or m.get("ctx") or 32768      # it may have got less than asked for
 
     def context_info(self):
         used = self.est_tokens()

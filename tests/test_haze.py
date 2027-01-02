@@ -1246,6 +1246,27 @@ class Basalt(unittest.TestCase):
         self.assertNotIn(engine.API_KEY, text)
         self.assertEqual(args[-1], engine.API_KEY)
 
+    def test_a_fuller_card_means_a_shorter_context(self):
+        s, tried = engine.Server("fuller-card", 1), []
+
+        def start(args, stdout, **_):
+            tried.append(json.loads(Path(args[args.index("--config") + 1]).read_text(encoding="utf-8"))["models"][0]["max-context"])
+            stdout.write("error: haze did not load: needs 1970 MiB, 1753 MiB available. Lower --max-context\n")
+            return mock.Mock(pid=1)
+        for fits, state in ((49152, "ready"), (0, "error")):
+            tried.clear()
+            s.model, s.state, s.ctx = self.M, "loading", 0
+            with mock.patch.object(engine.subprocess, "Popen", side_effect=start), mock.patch.object(s, "_kill_stale"), \
+                    mock.patch.object(s, "_wait_ready", side_effect=lambda p: tried[-1] == fits):
+                s._boot(self.M, False)
+            self.assertEqual(s.state, state)
+            self.assertEqual(s.status()["ctx"], fits or 65536)
+            self.assertEqual(tried, [65536, 49152] if fits else [65536, 49152, 32768, 24576])
+        self.assertIn("Lower --max-context", s.error)
+        with mock.patch.object(engine.main, "status", return_value={"model": "m", "ctx": 24576}), \
+                mock.patch.object(agent.Session, "model", return_value={"id": "m", "ctx": 65536}):
+            self.assertEqual(agent.Session(tempfile.mkdtemp(prefix="haze-t-")).ctx_limit(), 24576)
+
     def test_the_reason_it_failed_is_not_lost_between_empty_lines(self):
         s = engine.Server("empty-lines", 1)
         s.log_path.write_text("[server] the card is full\n" + "\n" * 40 + "[server] stopped\r\n\r\n", encoding="utf-8")

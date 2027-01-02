@@ -92,6 +92,9 @@ def _kill(pid: int) -> None:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=NO_WINDOW)
 
 
+SMALLER = (49152, 32768, 24576)      # contexts to fall back to when other programs leave Basalt too little of the card
+
+
 class Server:
     """One llama-server process, or Basalt for the models made for it."""
 
@@ -103,6 +106,7 @@ class Server:
         self.state = "idle"          # idle | loading | ready | error
         self.error = ""
         self.notes: list[str] = []
+        self.ctx = 0                 # the context it really got
         self.started = 0.0
         self.log_path = config.LOGS / f"llama-{name}.log"
         self.pid_file = config.HOME / f"llama-{name}.pid"
@@ -125,7 +129,7 @@ class Server:
             "state": self.state, "model": self.model["id"] if self.model else None, "others_mib": _others["mib"],
             "name": self.model["name"] if self.model else None, "error": self.error,
             "notes": self.notes, "elapsed": round(time.time() - self.started) if self.started else 0,
-            "ctx": self.model.get("ctx") if self.model else 0,
+            "ctx": self.ctx or self.model.get("ctx") if self.model else 0,
             "vision": bool(self.model and self.model.get("vision") and self.model.get("mmproj_path")),
         }
 
@@ -201,7 +205,7 @@ class Server:
             if self.model and self.model["id"] == model_id and self.state in ("loading", "ready"):
                 return
             self.unload()
-            self.model, self.state, self.error, self.notes = m, "loading", "", []
+            self.model, self.state, self.error, self.notes, self.ctx = m, "loading", "", [], 0
             self.started = time.time()
         self._emit()
         t = threading.Thread(target=self._boot, args=(m, eye), daemon=True)
@@ -212,8 +216,9 @@ class Server:
     def _boot(self, m, eye):
         self._kill_stale()
         fast = basalt.runs(m)
-        for tuned in (True,) if fast else (True, False):
-            args = self.build_args(m, eye=eye, tuned=tuned)
+        tries = [(True, n) for n in (m["ctx"], *(n for n in SMALLER if n < m["ctx"]))] if fast else [(True, m["ctx"]), (False, m["ctx"])]
+        for tuned, ctx in tries:
+            args = self.build_args({**m, "ctx": ctx}, eye=eye, tuned=tuned)
             with open(self.log_path, "w", encoding="utf-8") as log:
                 log.write("> " + " ".join(args).replace(API_KEY, "***") + "\n\n")
                 log.flush()
@@ -231,7 +236,7 @@ class Server:
             if ok:
                 with self.lock:
                     if self.model is m:
-                        self.state = "ready"
+                        self.state, self.ctx = "ready", 0 if eye else ctx
                         self.last_used = time.time()
                 self._emit()
                 return
@@ -240,6 +245,8 @@ class Server:
             tail = self.log_tail(25)
             if tuned and not eye and not fast:
                 self.notes.append("The fast settings failed to start, so this model is running in a slower safe mode.")
+                continue
+            if fast and "Lower --max-context" in tail and ctx != tries[-1][1]:
                 continue
             with self.lock:
                 self.state, self.error = "error", tail[-1500:] or "llama-server exited"
