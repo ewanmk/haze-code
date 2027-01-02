@@ -29,7 +29,7 @@ function showSettings(tab) {
 /* something changed on the server: redraw the model list, but never under someone's fingers */
 function refreshSettings() {
   if (!$("#settings").open || Set_.tab !== "models") return;
-  const list = $("#modelList"), engine = $("#engineRow");
+  const list = $("#modelList"), engine = $("#engineRow"); refreshStacks();
   if (list && !list.contains(document.activeElement?.closest("input, textarea"))) list.replaceWith(modelList());
   if (engine) engine.replaceWith(engineRow() || el("div"));
 }
@@ -149,7 +149,7 @@ const PAGES = {
       h("Personality", "How the agent talks to you. Its code and its facts stay the same. Open sessions pick it up with your next message."),
       choices("Personality", VOICES, s.personality, v => save({ personality: v }))];
   },
-  models: () => [h("Models"), engineRow(), fastRow(), modelList(), addModel()],
+  models: () => [h("Models"), engineRow(), fastRow(), modelList(), stackList(), addModel()],
   instructions() {
     const s = S.data.settings, x = Set_.x, own = field("textarea", s.instructions, "For example: use TypeScript, keep answers short, never touch the config folder", "short");
     const sys = field("textarea", s.system_prompt || x.prompt, "System prompt", "mono"), state = el("span", "saved", s.system_prompt ? "Yours is in use" : "The built-in one is in use");
@@ -252,7 +252,7 @@ function hookForm(k, run) {
 async function useModel(m) {
   await setSetting({ model: m.id });
   if (S.snap) S.data.settings.model = m.id;
-  if (m.downloaded) await api("/api/engine/load", { model: m.id });
+  if (m.downloaded) await api("/api/engine/load", { model: m.id });         // of a stack: its builder
   renderEngine(); refreshSettings();
   const intro = $("#thread [data-intro]"); if (intro) { intro.remove(); sessionIntro(); }
   if (!S.snap) showEmpty();
@@ -289,7 +289,7 @@ function fastRow() {
 }
 
 function modelList() {
-  const list = el("div", "cards"), e = S.data.engine, chosen = currentModel(); list.id = "modelList";
+  const list = el("div", "cards"), e = S.data.engine, chosen = currentStack() ? null : currentModel(); list.id = "modelList";
   for (const m of S.data.models) {
     const c = el("div", "card" + (chosen && chosen.id === m.id ? " on" : "")), top = el("div", "card-top"), live = e.model === m.id, job = S.data.downloads[m.id];
     const waits = !m.downloaded && !job && S.data.waiting.includes(m.id);           // ticked in the installer, not its turn yet
@@ -325,6 +325,45 @@ function modelForm(m) {
   f.append(el("small", "spec", m.path));
   f.append(line(button("Save", async () => { await api("/api/models/change", { id: m.id, name: name.value || m.name, ctx: Math.round(+ctx.value) || m.ctx, vision: m.vision }); Set_.edit = ""; await refreshState(); refreshList(); }, "btn small primary"),
     sureButton("Remove from the list", "Remove it?", () => remove(false)), m.own_file && m.downloaded && sureButton(`Delete the file (${m.size_gb} GB)`, "Delete for good?", () => remove(true))));
+  return f;
+}
+
+/* ------------------------------------------------------------- stacks */
+/* a few models that work on a request one after the other. A stack is used in place of a model */
+function stackList() {
+  const d = el("div", "add"), list = el("div", "cards"), chosen = currentStack(), have = S.data.models.filter(m => m.downloaded); d.id = "stackList";
+  d.append(h("Stacks", "One model builds, and another checks the result with fresh eyes. Your PC runs them one at a time, so a stack takes longer than a single model."));
+  for (const k of S.data.stacks) {
+    const on = chosen && chosen.id === k.id, c = el("div", "card" + (on ? " on" : "")), top = el("div", "card-top"), act = el("div", "acts end");
+    top.append(el("b", null, k.name), on ? el("span", "tag live", "In use") : "");
+    if (!on && k.downloaded) act.append(button("Use", () => useModel(k), "btn small primary"));
+    act.append(button("Edit", () => { Set_.stack = Set_.stack === k.id ? "" : k.id; redrawStacks(); }, "btn small"));
+    top.append(act);
+    c.append(top, el("small", "spec", S.data.roles.filter(r => k.roles[r.id]).map(r => `${r.name}: ${S.data.models.find(m => m.id === k.roles[r.id]).name}`).join(" \u00b7 ")));
+    if (!k.downloaded) c.append(el("p", "why", "One of its models isn't downloaded yet."));
+    if (Set_.stack === k.id) c.append(stackForm(k));
+    list.append(c);
+  }
+  if (S.data.stacks.length) d.append(list);
+  if (Set_.stack === "new") { const c = el("div", "card"); c.append(stackForm({ id: "", name: "", roles: { build: (have[0] || {}).id } })); d.append(c); }
+  else if (have.length > 1) d.append(line(button("New stack", () => { Set_.stack = "new"; redrawStacks(); })));
+  else d.append(el("p", "hint", "You need two downloaded models for a stack."));
+  return d;
+}
+const redrawStacks = () => { const l = $("#stackList"); if (l) l.replaceWith(stackList()); };
+function refreshStacks() { if (!$("#stackList")?.contains(document.activeElement?.closest("input, select"))) redrawStacks(); }
+
+function stackForm(k) {
+  const f = el("div", "form"), name = field("input", k.name, "Name"), roles = { ...k.roles }; name.maxLength = 40;
+  f.append(row("Name", "", name));
+  for (const r of S.data.roles) {
+    const s = select([...(r.id === "build" ? [] : [["", "Nobody"]]), ...S.data.models.filter(m => m.downloaded || m.id === roles[r.id]).map(m => [m.id, m.name])], roles[r.id] || "", v => { roles[r.id] = v; });
+    s.setAttribute("aria-label", r.name); f.append(row(r.name, r.about, s));
+  }
+  const done = async () => { Set_.stack = ""; await refreshState(); if (S.snap) S.snap = await api("/api/session/" + S.sid); renderEngine(); redrawStacks(); refreshList(); };
+  f.append(line(button("Save", async () => { complain(""); await api("/api/stacks/save", { id: k.id, name: name.value, roles }); await done(); }, "btn small primary"),
+    button("Cancel", () => { Set_.stack = ""; redrawStacks(); }, "btn small"),
+    k.id && sureButton("Remove", "Remove it?", async () => { await api("/api/stacks/remove", { id: k.id }); await done(); })));
   return f;
 }
 

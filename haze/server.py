@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import agent, basalt, browser, config, engine, firstrun, hooks, library, mcp, skills, sysinfo, tools, window
+from . import agent, basalt, browser, config, engine, firstrun, hooks, library, mcp, skills, stacks, sysinfo, tools, window
 from .bus import bus
 
 TOKEN = secrets.token_urlsafe(24)
@@ -42,7 +42,9 @@ def state():
     settings = config.load_settings()
     return {
         "version": config.VERSION,
-        "settings": {**settings, "model": library.usable(settings["model"])},
+        "settings": {**settings, "model": stacks.usable(settings["model"])},
+        "stacks": stacks.catalog(),
+        "roles": [{"id": r, "name": name, "about": about} for r, (name, about, _) in stacks.ROLES.items()],
         "models": [library.public(m) for m in library.catalog()],
         "engine": engine.main.status(),
         "eye": engine.eye.status(),
@@ -217,6 +219,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(config.save_settings(**_check_settings(b)))
         if parts[:2] == ["api", "models"]:
             return self._json(self._models(parts[2], b))
+        if path == "/api/stacks/save":
+            return self._json(stacks.put(b.get("name", ""), b.get("roles") or {}, b.get("id", "")))
+        if path == "/api/stacks/remove":
+            stacks.remove(b["id"])
+            return self._json({"ok": True})
         if parts[:2] == ["api", "mcp"]:
             return self._json(self._mcp(parts[2], b))
         if parts[:2] == ["api", "skills"]:
@@ -231,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             browser.reply(b["id"], b.get("result"), b.get("error"))
             return self._json({"ok": True})
         if path == "/api/engine/load":
-            engine.main.load(b["model"])
+            engine.main.load(stacks.model_for(b["model"]))
             return self._json(engine.main.status())
         if path == "/api/engine/unload":
             engine.main.unload()
@@ -271,6 +278,9 @@ class Handler(BaseHTTPRequestHandler):
                 if s.busy:
                     return self._json({"error": "busy"}, 409)
                 s.submit(b.get("text", ""), b.get("images") or [])
+                return self._json({"ok": True})
+            if action == "build":
+                s.build_plan()
                 return self._json({"ok": True})
             if action == "stop":
                 s.stop()

@@ -57,7 +57,7 @@ if os.name != "nt":                                         # the parts of Windo
             super().__init__(*a, **k)
     subprocess.Popen = Popen
 
-from haze import agent, engine, llm, tools, web  # noqa: E402
+from haze import agent, engine, library, llm, tools, web  # noqa: E402
 
 # --- the engine is somewhere else --------------------------------------------------
 engine.API_KEY = job.get("key", "bench")
@@ -70,7 +70,7 @@ ports, swaps = {m["id"]: m["port"] for m in others}, []
 
 def _load(model_id):
     swaps.append(model_id)
-    engine.main.model = {"id": model_id}
+    engine.main.model = {**library.get_model(model_id)}
 
 
 engine.main.load = _load                                    # every model has a server of its own here, so a change is only counted

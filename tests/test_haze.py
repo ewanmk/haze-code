@@ -1125,9 +1125,17 @@ class Stacks(Base):
         sent = json.dumps(FakeModel.seen[1]["messages"])
         self.assertIn("1. a.py: add(a, b)", sent)                              # the plan itself, word for word
         self.assertIn("Plan mode is off", sent)
+        self.assertNotIn("# Your part", sent)
         self.assertEqual((self.s.mode, self.s.plan), ("bypass", ""))
         with self.assertRaises(RuntimeError):
             self.s.build_plan()
+
+    def test_the_checker_sees_the_plan(self):
+        self.s.plan, self.s.before_plan = "1. a.py: add(a, b) adds", "bypass"
+        FakeModel.script = self.build + [("Fine.", [])]
+        self.s.build_plan()
+        self.finish()
+        self.assertIn("1. a.py: add(a, b) adds", FakeModel.seen[2]["messages"][1]["content"])
 
     def test_planning_every_request(self):
         sid = stacks.put("Planned", {"build": "one", "plan": "two"})["id"]

@@ -315,6 +315,10 @@ pre.diff { white-space: pre; }
 .diff .h { color: var(--faint); display: block; }
 
 .notice { font-size: 12.5px; color: var(--faint); text-align: center; padding: 2px 0; }
+.stage { display: flex; align-items: center; gap: 12px; margin: 10px 0 2px; font-size: 13px; color: var(--muted); }
+.stage::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.build-plan { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.build-plan small { color: var(--muted); font-size: 12.5px; }
 .error { border: 1px solid rgba(var(--bad-rgb), .35); background: rgba(var(--bad-rgb), .08); color: var(--bad-text); border-radius: var(--r-md); padding: 10px 14px; white-space: pre-wrap; font-size: 13px; }
 .error .btn { display: block; margin-top: 10px; color: var(--text); }
 

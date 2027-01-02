@@ -695,11 +695,11 @@ class Session:
             self.set_mode(arg)
             self.notice(f"Mode: {arg}")
         elif cmd == "model":
-            if library.get_model(arg):
+            if stacks.get(arg) or library.get_model(arg):
                 self.set_model(arg)
                 self.notice(f"Model: {arg}")
             else:
-                self.notice("Models: " + ", ".join(m["id"] for m in library.catalog()))
+                self.notice("Models: " + ", ".join(m["id"] for m in stacks.catalog() + library.catalog()))
         elif cmd == "effort" and arg in EFFORT:
             self.set_effort(arg)
             self.notice(f"Effort: {arg}")
@@ -949,6 +949,8 @@ class Session:
             parts = [f"# The request, word for word\n{asked}"]
             if earlier:
                 parts.append("# What the user said before that, oldest first\n" + tools.clip("\n---\n".join(earlier), 6000, "these messages"))
+            if self.plan:
+                parts.append("# The plan the user agreed to\n" + tools.clip(self.plan, 6000, "the plan"))
             parts.append("# The other model's report\n" + tools.clip(said, 3000, "the report"))
             parts.append("# What it changed\n" + tools.clip("\n\n".join(f"{tools.rel(self.ctx, Path(p))}{' (new file)' if before[p] is None else ''}\n" + "\n".join(ds)
                                                              for p, ds in diffs.items()), 24_000, "the changes"))

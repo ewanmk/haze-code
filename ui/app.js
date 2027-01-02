@@ -87,7 +87,7 @@ function onEvent(ev) {
     case "context": renderContext(ev); break;
     case "busy": setBusy(ev.busy); break;
     case "status": setStatus(ev.text); break;
-    case "session": Object.assign(S.snap, ev); renderControls(); break;
+    case "session": Object.assign(S.snap, ev); renderControls(); renderBuild(); break;
     case "reload": openSession(S.sid); break;
     case "reset": $("#thread").innerHTML = ""; S.items.clear(); S.lastStats = null; sessionIntro(); renderFigures(); break;
     case "console": appendConsole(ev); break;
@@ -233,6 +233,7 @@ function renderItem(it, old) {
     case "assistant": return renderAssistant(it, old);
     case "tool": return renderTool(it, old);
     case "notice": return el("div", "notice", it.text);
+    case "stage": return el("div", "stage", `${it.roles.map(roleName).join(" and ")} \u00b7 ${it.model}`);
     case "error": {
       const d = el("div", "error", it.text);
       if (it.open) { const b = el("button", "btn", "Open settings"); b.onclick = () => openSettings(it.open); d.append(b); }
@@ -597,6 +598,7 @@ function setBusy(b) {
   sendState();
   setStatus(b ? "Working" : "");
   const it = S.data && S.data.sessions.find(s => s.id === S.sid); if (it) it.busy = b;
+  renderBuild();
 }
 setInterval(() => { if (S.busy) showStatus(); }, 1000);
 function showStatus() {
@@ -696,6 +698,14 @@ function renderPlan(items, reveal) {
   for (const i of items || []) ol.append(el("li", i.status, i.text));
   if (reveal && items.length && $("#panel").hidden) showTab("plan");
 }
+/* under a finished plan: one button that builds it */
+function renderBuild() {
+  const old = $("#buildPlan"); if (old) old.remove();
+  if (!S.snap || !S.snap.plan || S.busy || S.snap.mode !== "plan") return;
+  const d = el("div", "build-plan"), b = el("button", "btn primary", "Build this plan"); d.id = "buildPlan"; b.type = "button";
+  b.onclick = () => { b.disabled = true; api(`/api/session/${S.sid}/build`, {}).catch(e => { b.disabled = false; setStatus(e.message); }); };
+  d.append(b, el("small", null, "Or type what should change")); $("#thread").append(d); scrollDown();
+}
 let logTimer = 0;
 async function pollLog() {
   clearTimeout(logTimer);
@@ -706,10 +716,15 @@ async function pollLog() {
 function renderMachine() { $("#machine").textContent = S.data.machine; }
 
 /* ---------------------------------------------------------------- engine */
+const chosenId = () => S.snap ? S.snap.model : S.data.settings.model;
+const currentStack = () => S.data.stacks.find(s => s.id === chosenId());
+/* the chosen model. Of a stack: the one that is on the graphics card now, or else the builder */
 function currentModel() {
-  const id = S.snap ? S.snap.model : S.data.settings.model;
+  const k = currentStack(), ids = k ? Object.values(k.roles) : [], on = S.data.engine.model;
+  const id = !k ? chosenId() : ids.includes(on) ? on : k.roles.build;
   return S.data.models.find(m => m.id === id);
 }
+const roleName = r => (S.data.roles.find(x => x.id === r) || { name: r }).name;
 function downloadState(m) {
   const all = S.data.downloads, job = [all[m.id], all.engine].find(j => j && j.state === "running");
   return job ? `Downloading \u00b7 ${job.total ? Math.min(99, Math.floor(100 * job.done / job.total)) : 0}%` : "Not downloaded";
@@ -720,8 +735,9 @@ function renderEngine() {
   const state = m && e.model && e.model !== m.id ? "idle" : e.state;
   $("#engineLed").className = "led " + (m ? state : "");
   $("#engineState").textContent = !m ? "No model yet" : m.downloaded ? words[state] || state : downloadState(m);
-  $("#engineName").textContent = m ? m.name : "Add a model";
-  $("#engineMeta").textContent = !m ? "" : [m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");
+  const k = currentStack();
+  $("#engineName").textContent = k ? k.name : m ? m.name : "Add a model";
+  $("#engineMeta").textContent = !m ? "" : [k ? m.name : "", m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");
   // with this much taken, part of the model has to run from normal RAM
   if (state === "ready" && e.others_mib > 2600) $("#engineMeta").textContent = `Slower right now: other apps hold ${(e.others_mib / 1024).toFixed(1)} GB of the GPU. Close some and reload it.`;
   renderControls();
