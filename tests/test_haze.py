@@ -15,7 +15,7 @@ from unittest import mock
 os.environ["HAZE_HOME"] = tempfile.mkdtemp(prefix="haze-test-")
 os.environ["HAZE_PORT"] = "17870"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import agent, basalt, claude, config, engine, firstrun, hooks, keys, library, llm, mcp, server, skills, tools, web  # noqa: E402
+from haze import agent, basalt, config, engine, firstrun, hooks, library, llm, mcp, server, skills, tools, web  # noqa: E402
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -28,15 +28,6 @@ class FakeModel(BaseHTTPRequestHandler):
     def do_POST(self):
         FakeModel.seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         step = FakeModel.script.pop(0)
-        if isinstance(step, list) or isinstance(step, tuple) and step[0] == 400:       # an Anthropic-style answer
-            self.send_response(200 if isinstance(step, list) else 400)
-            self.end_headers()
-            if isinstance(step, tuple):
-                self.wfile.write(json.dumps({"error": {"message": step[1]}}).encode())
-                return
-            for ev in step:
-                self.wfile.write(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
-            return
         if step == "hang":
             time.sleep(8)
             return
@@ -279,11 +270,6 @@ class Effort(Base):
         self.assertEqual((said["role"], said["reasoning_content"]), ("assistant", "It is in a.py."))
         size = self.s._chars([said])[0]
         self.assertEqual(size - self.s._chars([{**said, "reasoning_content": ""}])[0], len("It is in a.py."))      # it takes room, so it counts
-        online = llm.Target("http://x", "openai", "k", {"remote": "m"})
-        with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
-            list(llm.stream_chat(online, [said], None))
-        self.assertNotIn("reasoning_content", sent.call_args[0][2]["messages"][0])
-        self.assertIn("reasoning_content", said)
 
     def test_of_a_long_thought_the_end_is_kept_and_at_low_effort_nothing(self):
         for level, kept in (("medium", "[...] " + "b" * llm.THOUGHT_END), ("low", None)):
@@ -298,7 +284,7 @@ class Effort(Base):
         qwen, other = ({"path": f"C:/m/{n}.gguf", "files": {"model": n}} for n in ("Qwen4-35B-A3B-Q4_K_M", "gemma"))
         def body(m, **options):
             with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
-                list(llm.stream_chat(llm.Target("http://x", "local", "k", m), [], None, think_limit=1500, max_tokens=12000, **options))
+                list(llm.stream_chat(llm.Target("http://x", "k", m), [], None, think_limit=1500, max_tokens=12000, **options))
             return sent.call_args[0][2]
         b = body(qwen, effort="medium")
         self.assertEqual((b["chat_template_kwargs"], b["thinking_budget_tokens"]), ({"enable_thinking": True, "reasoning_effort": "low"}, 6000))
@@ -838,14 +824,24 @@ class Library(unittest.TestCase):
     def test_ships_empty(self):
         self.assertEqual(library.catalog(), [])
 
-    def test_keys_are_encrypted_and_leave_with_the_last_model(self):
-        keys.save("openai", "made-up-key-123")
-        self.assertEqual(keys.get("openai"), "made-up-key-123")
-        self.assertFalse(any(b"made-up-key-123" in f.read_bytes() for f in config.HOME.rglob("*") if f.is_file()))
-        m = library.add_api("openai", {"remote": "x-1", "name": "X"})
-        self.assertNotIn("made-up-key-123", json.dumps(library.public(library.get_model(m["id"]))))
-        library.remove(m["id"])
-        self.assertNotIn("openai", keys.names())
+    def test_online_models_of_older_versions_are_left_alone(self):
+        cloud = {"id": "cloud", "name": "Cloud", "provider": "api", "style": "claude", "base": "", "key": "claude", "remote": "x", "ctx": 200000}
+        file = config.MODELS / "own.gguf"
+        file.write_bytes(b"GGUF")
+        self.addCleanup(file.unlink)
+        library.put(cloud)
+        self.addCleanup(library.remove, "cloud")
+        self.assertEqual((library.catalog(), library.usable("cloud")), ([], ""))
+        library.put({"id": "own", "name": "Own", "files": {"model": str(file)}, "ctx": 4096})
+        config.save_settings(model="cloud")
+        self.assertEqual(([m["id"] for m in server.state()["models"]], server.state()["settings"]["model"]), (["own"], "own"))
+        s = agent.Session(tempfile.mkdtemp())
+        s.model_id, s.messages = "cloud", [{"role": "assistant", "content": "hi", "thinking_blocks": [{"type": "thinking"}]}]
+        s.save()
+        old = agent.Session.load(s.id)
+        self.assertEqual((old.model_id, old.messages), ("own", [{"role": "assistant", "content": "hi"}]))
+        library.change("own", name="Mine")
+        self.assertIn(cloud, library._load())                            # still in the file, for if they come back
 
 
 class FirstRun(unittest.TestCase):
@@ -999,229 +995,6 @@ for line in sys.stdin:
         self.assertIn("sum is 5", tools.run(self.ctx, "mcp__calc__add", {}).text)
 
 
-class Anthropic(Base):
-    def target(self):
-        return llm.Target(f"http://127.0.0.1:{self.httpd.server_port}", "anthropic", "k",
-                          {"name": "C", "remote": "c-1", "thinking": True, "effort": ["low", "medium", "high"]})
-
-    ANSWER = [
-        {"type": "message_start", "message": {"usage": {"input_tokens": 10, "cache_read_input_tokens": 5}}},
-        {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
-        {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": "grep", "input": {}}},
-        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"pattern":'}},
-        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '"x"}'}},
-        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}}, {"type": "message_stop"}]
-
-    def test_a_round_trip_keeps_thinking_and_results_in_place(self):
-        tool = [{"type": "function", "function": {"name": "grep", "description": "d", "parameters": {"type": "object"}}}]
-        FakeModel.script = [self.ANSWER, self.ANSWER]
-        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
-        done = dict(llm.stream_chat(self.target(), msgs, tool, effort="high"))["done"]
-        self.assertEqual(json.loads(done["message"]["tool_calls"][0]["function"]["arguments"]), {"pattern": "x"})
-        self.assertEqual(done["usage"], {"prompt_tokens": 15, "completion_tokens": 7})
-        sent = FakeModel.seen[0]
-        self.assertEqual((sent["system"][0]["text"], sent["output_config"]["effort"], sent["thinking"]["type"]), ("sys", "high", "adaptive"))
-        msgs += [done["message"], {"role": "tool", "tool_call_id": "t1", "content": "found"}]
-        list(llm.stream_chat(self.target(), msgs, tool))
-        turn, result = FakeModel.seen[1]["messages"][-2:]
-        self.assertEqual([b["type"] for b in turn["content"]], ["thinking", "tool_use"])
-        self.assertEqual(turn["content"][0]["signature"], "sig")
-        self.assertEqual(result["content"][0]["tool_use_id"], "t1")
-
-    def test_refused_thinking_is_dropped_and_sent_again(self):
-        FakeModel.script = [(400, "thinking blocks cannot be modified"), self.ANSWER]
-        msgs = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b", "thinking_blocks": [{"type": "thinking", "thinking": "", "signature": "s"}]},
-                {"role": "user", "content": "c"}]
-        kinds = [k for k, _ in llm.stream_chat(self.target(), msgs)]
-        self.assertIn("forget_thinking", kinds)
-        self.assertNotIn("thinking", json.dumps(FakeModel.seen[1]["messages"]))
-
-
-class Claude(Base):
-    """A plan token, with a stand-in for the claude program that plays back steps.json and writes down what it got."""
-    PROGRAM = """
-import json, os, sys, time, uuid
-here, args, sid, heard = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:], uuid.uuid4().hex, {}
-def out(o): print(json.dumps({"session_id": sid, **o}), flush=True)
-def log(o): open(here + "/log.jsonl", "a").write(json.dumps(o) + "\\n")
-def hear(kind):
-    while not heard.get(kind):                  # messages and answers arrive in any order
-        o = json.loads(sys.stdin.readline())
-        heard.setdefault(o["type"], []).append(o)
-    return heard[kind].pop(0)
-def event(**e): out({"type": "stream_event", "event": e})
-def ask(n, method, params=None, meanwhile=None):
-    out({"type": "control_request", "request_id": str(n), "request": {"subtype": "mcp_message", "server_name": "haze",
-         "message": {"jsonrpc": "2.0", "id": n, "method": method, "params": params or {}}}})
-    if meanwhile: out(meanwhile)                # like the real one: it tells about one result while it waits for the next
-    return hear("control_response")["response"]["response"]["mcp_response"]["result"]
-env = os.environ
-log({"args": args, "token": env.get("CLAUDE_CODE_OAUTH_TOKEN"), "key": env.get("ANTHROPIC_API_KEY"), "system": open(args[args.index("--system-prompt-file") + 1]).read()})
-hear("control_request")
-out({"type": "control_response", "response": {"response": {"models": [{"value": "default"}, {"value": "sonnet", "displayName": "Sonnet", "supportedEffortLevels": ["low", "high", "xhigh"]}]}}})
-if "--mcp-config" in args: log({"tools": [t["name"] for t in ask(1, "tools/list")["tools"]]})
-log({"said": hear("user")["message"]["content"]})
-while True:
-    steps = json.load(open(here + "/steps.json")); step = steps.pop(0); json.dump(steps, open(here + "/steps.json", "w"))
-    if step == "broken copy" and "--resume" in args: sys.exit(1)
-    if step == "hang": sys.stdin.readline(); sys.exit(0)
-    out({"type": "system", "subtype": "init"})
-    if "error" in step: out({"type": "result", "is_error": True, "result": step["error"]}); break
-    calls = step.get("calls", [])
-    event(type="message_start", message={"usage": {"input_tokens": 9}})
-    event(type="content_block_start", index=0, content_block={"type": "text", "text": ""})
-    event(type="content_block_delta", index=0, delta={"type": "text_delta", "text": step.get("text", "")})
-    for i, (n, name, a) in enumerate(calls, 1):
-        event(type="content_block_start", index=i, content_block={"type": "tool_use", "id": n, "name": "mcp__haze__" + name})
-        event(type="content_block_delta", index=i, delta={"type": "input_json_delta", "partial_json": json.dumps(a)})
-    event(type="message_delta", delta={"stop_reason": "tool_use" if calls else "end_turn"}, usage={"output_tokens": 3})
-    event(type="message_stop")
-    told = None
-    for i, (n, name, a) in enumerate(calls, 10):
-        if step.get("deaf"):
-            for c in calls: out({"type": "control_request", "request_id": c[0], "request": {"subtype": "mcp_message", "message": {"id": 1, "method": "tools/call", "params": {"_meta": {"claudecode/toolUseId": c[0]}}}}})
-            time.sleep(60)
-        got = ask(i, "tools/call", {"name": name, "arguments": a, "_meta": {"claudecode/toolUseId": n}}, told)["content"]
-        log({"result": got}); told = {"type": "user", "message": {"content": got}, "tool_use_result": got * 8}
-    if not calls:
-        if "--no-session-persistence" not in args:
-            d = env["CLAUDE_CONFIG_DIR"] + "/projects/p"; os.makedirs(d, exist_ok=True); open(d + "/" + sid + ".jsonl", "w").close()
-        out({"type": "result", "is_error": False}); break
-"""
-
-    def setUp(self):
-        super().setUp()
-        self.fake = Path(tempfile.mkdtemp(prefix="haze-claude-"))
-        (self.fake / "claude.py").write_text(self.PROGRAM)
-        for p in (mock.patch.object(claude, "command", lambda: [sys.executable, str(self.fake / "claude.py")]),
-                  mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "would-cost-money"})):
-            p.start()
-            self.addCleanup(p.stop)
-        keys.save("claude", "sk-ant-oat01-x")
-        m = library.get_model("claude-sonnet") or library.add_api("claude", {"remote": "sonnet", "name": "Claude Sonnet", "effort": ["low", "high"]})
-        self.s.model_id = m["id"]
-
-    def ask(self, text, *steps):
-        """One message from the user. Returns what the program wrote down meanwhile."""
-        (self.fake / "steps.json").write_text(json.dumps(steps))
-        (self.fake / "log.jsonl").write_text("")
-        self.s.submit(text)
-        self.finish(20)
-        return self.log()
-
-    def log(self):
-        return [json.loads(l) for l in (self.fake / "log.jsonl").read_text().splitlines()]
-
-    def test_tools_run_in_haze_and_the_token_is_used_not_the_key(self):
-        self.put("a.py", "x = 41\n")
-        log = self.ask("look", {"text": "Looking.", "calls": [["t1", "read_file", {"path": "a.py"}], ["t2", "glob", {"pattern": "*.py"}]]}, {"text": "It is 41."})
-        self.assertEqual((log[0]["token"], log[0]["key"]), ("sk-ant-oat01-x", None))
-        self.assertIn("You are Haze Code", log[0]["system"])
-        self.assertIn("edit_file", log[1]["tools"])
-        self.assertIn("x = 41", log[3]["result"][0]["text"])
-        self.assertIn("a.py", log[4]["result"][0]["text"])
-        self.assertEqual([m["role"] for m in self.s.messages], ["user", "assistant", "tool", "tool", "assistant"])
-        self.assertEqual(self.s.messages[1]["tool_calls"][0]["function"]["name"], "read_file")
-        self.assertEqual(self.s.messages[-1]["content"], "It is 41.")
-        self.assertFalse(claude._waiting.get(self.s.id))
-        self.assertFalse(list(claude.HOME.glob("prompt-*")))
-
-    def test_several_big_results_do_not_block_both_sides(self):
-        for name in "abc":
-            self.put(name + ".txt", "some words on a line\n" * 380)
-        log = self.ask("read", {"calls": [["t" + n, "read_file", {"path": n + ".txt"}] for n in "abc"]}, {"text": "All read."})
-        self.assertEqual(self.s.messages[-1]["content"], "All read.")
-        self.assertGreater(min(len(x["result"][0]["text"]) for x in log if "result" in x), 5000)        # or this proves nothing
-
-    def test_stop_works_when_claude_no_longer_listens(self):
-        self.put("a.txt", "some words on a line\n" * 380)
-        (self.fake / "steps.json").write_text(json.dumps([{"calls": [["t1", "read_file", {"path": "a.txt"}], ["t2", "read_file", {"path": "a.txt", "offset": 2}]], "deaf": 1}]))
-        self.s.submit("read")
-        while not any(m["role"] == "tool" for m in self.s.messages):
-            time.sleep(0.05)
-        time.sleep(0.5)
-        self.s.stop()
-        self.finish(4)
-        self.assertEqual(self.s.display[-1]["text"], "Stopped.")
-
-    def test_next_message_continues_and_a_changed_history_is_told(self):
-        self.assertNotIn("--resume", self.ask("one", {"text": "first"})[0]["args"])
-        log = self.ask("two", {"text": "second"})
-        self.assertIn("--resume", log[0]["args"])
-        self.assertEqual([b["text"] for b in log[2]["said"]], ["two"])
-        self.s.messages[1]["content"] = "changed"
-        log = self.ask("three", {"text": "third"})
-        self.assertNotIn("--resume", log[0]["args"])
-        self.assertIn("You: changed", log[2]["said"][0]["text"])
-        self.assertEqual(log[2]["said"][-1]["text"], "three")
-
-    def test_a_copy_that_does_not_open_is_replaced_by_telling_everything(self):
-        self.ask("one", {"text": "first"})
-        log = self.ask("two", "broken copy", {"text": "second"})
-        self.assertIn("You: first", log[-1]["said"][0]["text"])
-        self.assertEqual(self.s.messages[-1]["content"], "second")
-
-    def test_deleting_a_session_deletes_the_copies(self):
-        self.ask("one", {"text": "first"})
-        sid = next(v[1] for v in claude._load().values() if v[0] == self.s.id)
-        self.assertTrue(claude._copies(sid))
-        claude.forget(self.s.id)
-        self.assertFalse(claude._copies(sid))
-        self.assertNotIn(self.s.id, [v[0] for v in claude._load().values()])
-
-    def test_stop_and_a_refused_token(self):
-        self.ask("hi", {"error": "Failed to authenticate. API Error: 401 nope"})
-        self.assertIn("didn't accept your Claude token", self.s.display[-1]["text"])
-        self.assertNotIn("login", self.s.display[-1]["text"])                         # Claude Code's own advice doesn't fit here
-        (self.fake / "steps.json").write_text('["hang"]')
-        self.s.submit("hi")
-        time.sleep(1)
-        self.s.stop()
-        self.finish(3)
-        self.assertEqual(self.s.display[-1]["text"], "Stopped.")
-
-    def test_claude_code_is_found_right_after_installing(self):
-        home = Path(tempfile.mkdtemp())
-        with mock.patch.object(claude.shutil, "which", return_value=None), mock.patch.object(claude.Path, "home", return_value=home), \
-                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(home / "L"), "APPDATA": str(home / "R")}):
-            with self.assertRaisesRegex(claude.ClaudeError, r"install\.ps1 \| iex\n.*don't have to open Claude Code or sign in"):
-                claude.program()
-            for place in ("R/npm/node_modules/@anthropic-ai/claude-code/bin", "L/Microsoft/WinGet/Links", ".local/bin"):
-                exe = home / place / "claude.exe"
-                exe.parent.mkdir(parents=True)
-                exe.touch()
-                self.assertEqual(Path(claude.program()), exe)
-
-    def test_connecting_says_what_is_wrong(self):
-        whole = "sk-ant-oat01-" + "a" * 95
-        for key, answer, says in ((whole[:60], "Failed to authenticate. API Error: 401 bad", "Only part of your Claude token arrived: 60 characters"),
-                                  (whole, "Failed to authenticate. API Error: 401 bad", "didn't accept your Claude token"),
-                                  (whole, "Failed to authenticate. API Error: 403 Forbidden", "refused the connection from this PC"),
-                                  (whole[:60], "API Error: 403 Request not allowed", "refused the connection from this PC")):
-            (self.fake / "steps.json").write_text(json.dumps([{"error": answer}]))
-            with self.assertRaisesRegex(claude.ClaudeError, says):
-                library.api_models("claude", "", key)
-
-    def test_connecting(self):
-        (self.fake / "steps.json").write_text('[{"text": "OK"}]')
-        keys.save("claude", "")
-        with self.assertRaisesRegex(claude.ClaudeError, "Paste your Claude token first.*don't have to sign in"):
-            library.api_models("claude", "", " ")
-        found = library.api_models("claude", "", "sk-ant-oat01-\n new ")
-        self.assertEqual([(m["remote"], m["name"], m["effort"]) for m in found], [("sonnet", "Claude Sonnet", ["low", "high"])])
-        self.assertEqual(keys.get("claude"), "sk-ant-oat01-new")
-        for pasted in ('"sk-ant-oat01-a_b-c"', "export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-a_b-c", " sk-ant-oat01-a_b\r\n-c\n"):
-            self.assertEqual(claude.clean_token(pasted), "sk-ant-oat01-a_b-c")
-        with self.assertRaisesRegex(claude.ClaudeError, "starts with sk-ant-oat"):
-            library.api_models("claude", "", "the code from the sign-in page")
-        self.assertEqual(keys.get("claude"), "sk-ant-oat01-new")                      # what was saved stays
-        for provider, key in (("claude", "sk-ant-api03-x"), ("anthropic", "sk-ant-oat01-x")):       # each in the other's box
-            with self.assertRaises(ValueError if provider == "anthropic" else claude.ClaudeError):
-                library.api_models(provider, "", key)
-
-
 class Engine(unittest.TestCase):
     def test_margin_makes_room_for_other_apps(self):
         run = mock.Mock(stdout="CUDA0: RTX (12199 MiB, 11035 MiB free)", stderr="")
@@ -1253,7 +1026,7 @@ class Basalt(unittest.TestCase):
 
     def test_the_file_decides_which_engine_runs_it(self):
         self.assertTrue(basalt.runs(basalt.MODEL))
-        self.assertFalse(any(basalt.runs(m) for m in [*firstrun.recommended(), {}, None, {"provider": "api"}]))
+        self.assertFalse(any(basalt.runs(m) for m in [*firstrun.recommended(), {}, None]))
 
     def test_settings_go_into_a_file_and_the_key_stays_out_of_it(self):
         with mock.patch.object(engine, "gpu_margin", side_effect=AssertionError("it would count other apps twice")):
@@ -1272,7 +1045,7 @@ class Basalt(unittest.TestCase):
     def test_requests_leave_out_what_it_does_not_know(self):
         for m, left in ((self.M, False), ({"files": {"model": "x.gguf"}}, True)):
             with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
-                list(llm.stream_chat(llm.Target("http://x", "local", "k", m), [], None, think_limit=900))
+                list(llm.stream_chat(llm.Target("http://x", "k", m), [], None, think_limit=900))
             body = sent.call_args[0][2]
             self.assertEqual(("id_slot" in body, "cache_prompt" in body, "model" in body), (left, left, not left))
             self.assertEqual(body["thinking_budget_tokens"], 900)

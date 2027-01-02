@@ -180,7 +180,7 @@ function commands() {
     ["New session", "Ctrl N", () => $("#newSession").click()],
     ["Open another folder", "", openFolderDlg],
     ["Settings", "Ctrl ,", () => openSettings()],
-    ["Models and API keys", "", () => openSettings("models")],
+    ["Models", "", () => openSettings("models")],
     ["System prompt", "", () => openSettings("instructions")],
     ["Hooks", "", () => openSettings("hooks")],
     ["Browser", "", () => showTab("browser")],

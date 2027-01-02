@@ -22,7 +22,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 
-from . import browser, claude, config, engine, hooks, library, llm, mcp, skills, sysinfo, tools
+from . import browser, config, engine, hooks, library, llm, mcp, skills, sysinfo, tools
 from .bus import bus
 
 MODES = ("plan", "ask", "auto-edit", "bypass")
@@ -248,13 +248,10 @@ class Session:
         return library.get_model(self.model_id) or {}
 
     def target(self) -> llm.Target:
-        return llm.target(self.model(), self.id, self.root)
+        return llm.target(self.model())
 
     def sees(self) -> bool:
         """Can the model look at pictures itself?"""
-        m = self.model()
-        if m.get("provider") == "api":
-            return bool(m.get("vision"))
         st = engine.main.status()
         return st["vision"] and st["state"] == "ready" and st["model"] == self.model_id
 
@@ -282,6 +279,11 @@ class Session:
         for k in SAVED:
             if k in data:
                 setattr(s, k, data[k])
+        s.model_id = library.usable(s.model_id)
+        for m in s.messages:              # of the online models up to 1.8.0
+            m.pop("thinking_blocks", None)
+            for c in m.get("tool_calls") or []:
+                c.pop("extra_content", None)
         for item in s.display:            # Haze Code was closed mid-run: nothing is still going
             if item.get("state") in ("running", "streaming"):
                 item["state"] = "done"
@@ -334,9 +336,6 @@ class Session:
     def set_model(self, model_id):
         self.model_id = model_id
         config.save_settings(model=model_id)
-        if self.model().get("provider") == "api" and not any(
-                s.busy and s.model().get("provider") != "api" for s in list(sessions.live.values())):
-            engine.main.unload()          # nothing here needs the graphics card any more
         self.emit("session", {"model": model_id})
         self.save()
 
@@ -493,7 +492,7 @@ class Session:
                 n += len(c)
             for tc in m.get("tool_calls") or []:
                 n += len(tc["function"]["arguments"]) + 30
-            n += sum(len(b.get("thinking", "")) for b in m.get("thinking_blocks") or []) + len(m.get("reasoning_content") or "")
+            n += len(m.get("reasoning_content") or "")
         return n, imgs
 
     def est_tokens(self, msgs=None):
@@ -537,15 +536,9 @@ class Session:
                     m["content"] = parts
                     removed += 3000
         if removed:
-            self._forget_thinking()
             self.ctx.files_read.clear()   # the model no longer has those file contents in view
             self.recent_calls = []        # asking for the same thing again is right now
             self.notice(f"Context {self.context_info()['pct']}% full: cleared old tool output to make room.")
-
-    def _forget_thinking(self):
-        """Claude's thinking blocks are only valid in the exact conversation they came from, so they go once it is edited."""
-        for m in self.messages:
-            m.pop("thinking_blocks", None)
 
     def _compact(self, reason="auto"):
         """Stage 2: summarize everything except the recent tail."""
@@ -602,7 +595,6 @@ class Session:
         else:
             first["content"] = prefix + (first["content"] or "")
         self.messages = tail
-        self._forget_thinking()
         self.ctx.files_read.clear()
         self.recent_calls = []
         self.notice(f"Summarized {cut} earlier messages ({reason}). Context is now {self.context_info()['pct']}% full.")
@@ -642,9 +634,8 @@ class Session:
             else:
                 self._turn(text, images)
         except Exception as e:
-            self.add_display({"kind": "error", "text": str(e) if isinstance(e, claude.ClaudeError) else f"{type(e).__name__}: {e}"})
+            self.add_display({"kind": "error", "text": f"{type(e).__name__}: {e}"})
         finally:
-            claude.finish(self.id)
             browser.finish()
             self.busy = False
             self.cancel.clear()
@@ -661,7 +652,6 @@ class Session:
             self.title, self.recent_calls, self.stats = "", [], {}
             self.ctx.files_read.clear()
             self.ctx.page_cache.clear()
-            claude.forget(self.id)
             self.emit("reset", {})
             self.emit("todo", {"items": []})
         elif cmd == "compact":
@@ -709,11 +699,6 @@ class Session:
         if not m:
             self.add_display({"kind": "error", "text": "There's no model yet. Add one in Settings, Models.", "open": "models"})
             return False
-        if m.get("provider") == "api":
-            if not library.public(m)["has_key"]:
-                self.add_display({"kind": "error", "text": f"{m['service']} needs {'a token' if m['style'] == 'claude' else 'an API key'}. Add it in Settings, Models.", "open": "models"})
-                return False
-            return True
         st, loading = engine.main.status(), False
         if st["model"] != self.model_id or st["state"] in ("idle", "error"):
             if not m["downloaded"]:
@@ -851,10 +836,6 @@ class Session:
                     elif kind == "reasoning":
                         item["reasoning"] += val
                         self.emit("delta", {"id": item["id"], "reasoning": val})
-                    elif kind == "forget_thinking":
-                        self._forget_thinking()
-                    elif kind == "status":
-                        self.emit("status", {"text": val})
                     elif kind == "done":
                         result = val
             except llm.Cancelled:
@@ -1062,7 +1043,7 @@ class Session:
             if i["kind"] == "tool" and i.get("diff"):
                 diffs.setdefault(i["desc"], []).append(i["diff"])
         added = sum(x[:1] == "+" and x[:3] != "+++" for ds in diffs.values() for d in ds for x in d.splitlines())
-        if self.effort not in REVIEW_AT or target.style != "local" or added < REVIEW_LINES or self.cancel.is_set():
+        if self.effort not in REVIEW_AT or added < REVIEW_LINES or self.cancel.is_set():
             return ""
         self.emit("status", {"text": "Checking the result..."})
         found = ""
@@ -1175,7 +1156,7 @@ class Session:
     def describe_image(self, data_url, question=""):
         helper = not self.sees()
         if helper:
-            eye_model = next((m for m in library.catalog() if m.get("vision") and m["downloaded"] and m.get("provider") != "api"), None)
+            eye_model = next((m for m in library.catalog() if m.get("vision") and m["downloaded"]), None)
             if not eye_model:
                 return "(this model can't see images, and there is no local model on this PC that can)"
             if engine.eye.state not in ("ready", "loading") or engine.eye.status()["model"] != eye_model["id"]:
@@ -1190,7 +1171,7 @@ class Session:
         self.emit("status", {"text": "Reading the image..."})
         q = question or "Describe this image for a developer: layout, text, UI elements, colors, anything notable."
         try:
-            target = llm.Target(engine.eye.url, "local", engine.API_KEY) if helper else self.target()
+            target = llm.Target(engine.eye.url, engine.API_KEY) if helper else self.target()
             out = llm.complete(target, [{"role": "user", "content": [
                 {"type": "text", "text": q + "\nBe precise; transcribe visible text exactly. Under 250 words."},
                 {"type": "image_url", "image_url": {"url": data_url}}]}], slot=0 if helper else engine.main.aux_slot,
@@ -1236,7 +1217,6 @@ class Sessions:
         if s:
             s.deleted = True
             s.stop()
-        claude.forget(sid)
         for p in (config.SESSIONS / f"{sid}.json", *config.UNDO.glob(f"{sid}-*.json")):
             p.unlink(missing_ok=True)
         bus.publish("sessions", {})

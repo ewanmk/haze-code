@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import agent, basalt, browser, claude, config, engine, firstrun, hooks, keys, library, mcp, skills, sysinfo, tools, window
+from . import agent, basalt, browser, config, engine, firstrun, hooks, library, mcp, skills, sysinfo, tools, window
 from .bus import bus
 
 TOKEN = secrets.token_urlsafe(24)
@@ -39,9 +39,10 @@ library.downloads.listeners.append(_download_listener)
 
 
 def state():
+    settings = config.load_settings()
     return {
         "version": config.VERSION,
-        "settings": config.load_settings(),
+        "settings": {**settings, "model": library.usable(settings["model"])},
         "models": [library.public(m) for m in library.catalog()],
         "engine": engine.main.status(),
         "eye": engine.eye.status(),
@@ -56,15 +57,12 @@ def state():
 
 def extras(root=""):
     """What the settings dialog shows besides the normal state."""
-    saved = keys.names()
     try:
         mine, broken = hooks.configured(), ""
     except ValueError as e:
         mine, broken = [], str(e)
     return {
         "prompt": agent.SYSTEM, "placeholders": agent.PLACEHOLDERS,
-        "providers": [{"id": k, "name": name, "base": base, "saved": k in saved, "local": "127.0.0.1" in base}
-                      for k, (name, base, _) in library.PROVIDERS.items()],
         "mcp": mcp.status(),
         "skills": [{k: s[k] for k in ("name", "description", "where", "folder")} for s in skills.find(root)],
         "hooks": mine, "hooks_error": broken,
@@ -322,13 +320,6 @@ class Handler(BaseHTTPRequestHandler):
             return {"repo": repo, "files": library.hf_files(repo)} if repo else {"found": library.hf_search(b["query"])}
         if action == "get":
             return {"model": library.hf_download(b["repo"], b["file"])["id"]}
-        if action == "connect":
-            return {"models": library.api_models(b["provider"], b.get("base", ""), b.get("key", ""))}
-        if action == "claude-token":
-            claude.make_token()
-            return {"ok": True}
-        if action == "add-api":
-            return {"model": library.add_api(b["provider"], b["model"], b.get("base", ""))["id"]}
         if action == "change":
             library.change(b["id"], **{k: v for k, v in b.items() if k != "id"})
             return {"ok": True}
