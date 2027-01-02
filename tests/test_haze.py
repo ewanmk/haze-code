@@ -1256,11 +1256,11 @@ class Basalt(unittest.TestCase):
         self.assertFalse(any(basalt.runs(m) for m in [*firstrun.recommended(), {}, None, {"provider": "api"}]))
 
     def test_settings_go_into_a_file_and_the_key_stays_out_of_it(self):
-        with mock.patch.object(engine, "gpu_margin", return_value=1234):
+        with mock.patch.object(engine, "gpu_margin", side_effect=AssertionError("it would count other apps twice")):
             args = engine.main.build_args(self.M)
         text = Path(args[args.index("--config") + 1]).read_text(encoding="utf-8")
         m = json.loads(text)["models"][0]
-        self.assertEqual((m["model"], m["vram-reserve-mib"], m["max-context"], m["max-running"]), ("C:/m/x.basalt", 1234, 65536, 2))
+        self.assertEqual((m["model"], m["vram-reserve-mib"], m["max-context"], m["max-running"]), ("C:/m/x.basalt", engine.SPARE_MIB, 65536, 2))
         self.assertNotIn(engine.API_KEY, text)
         self.assertEqual(args[-1], engine.API_KEY)
 

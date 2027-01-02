@@ -38,14 +38,20 @@ SPARE_MIB = 900      # GPU memory left over so other apps can grow a little with
 _others = {"mib": 0}     # GPU memory other apps held when the model loaded
 
 
+def gpu_live() -> list[dict]:
+    """The graphics cards right now. Remembers what other apps hold, for the status."""
+    gpus = sysinfo.gpu_live()
+    _others["mib"] = gpus[0]["used"] if gpus else 0
+    return gpus
+
+
 def gpu_margin() -> int:
     """--fit-target for right now, in MiB.
 
     On Windows llama.cpp can't see other apps' GPU memory: it reports the same free amount whether
     a game is open or not. The driver knows the real figure, so the difference goes into the margin.
     """
-    gpus = sysinfo.gpu_live()
-    _others["mib"] = gpus[0]["used"] if gpus else 0
+    gpus = gpu_live()
     try:
         out = subprocess.run([str(SERVER_EXE), "--list-devices"], capture_output=True, text=True, timeout=20,
                              creationflags=NO_WINDOW)
@@ -137,7 +143,8 @@ class Server:
     def build_args(self, m: dict, eye=False, tuned=True) -> list[str]:
         """tuned=False leaves out the options that a model or driver might refuse to start with."""
         if basalt.runs(m):
-            return basalt.command(m, self.port, API_KEY, gpu_margin(), slot_count(m))
+            gpu_live()                          # Basalt asks the driver itself, so it already sees what other apps hold
+            return basalt.command(m, self.port, API_KEY, SPARE_MIB, slot_count(m))
         cores = sysinfo.physical_cores()
         slots = 1 if eye else slot_count(m)
         ctx = 8192 if eye else m["ctx"] + (16384 if slots > 1 else 0)

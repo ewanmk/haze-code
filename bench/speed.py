@@ -67,28 +67,29 @@ def main():
     p.add_argument("--temp", type=float, default=0.6)
     p.add_argument("--plain", action="store_true", help="the server doesn't know llama.cpp's extra fields")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--quick", action="store_true", help="two short replies each instead of three long ones: about a minute on a slow engine")
     a = p.parse_args()
-    res = {}
+    res, times, length = {}, 2 if a.quick else 3, 260 if a.quick else 500
     chat(a, [{"role": "user", "content": "Say hi."}], 20)
     got = []
-    for i in range(3):
+    for i in range(1 if a.quick else 3):
         r = chat(a, [{"role": "user", "content": fresh(SOURCE[:42000]) + "\n\nIn one sentence: what is this?"}], 16)
         got.append(r["prompt"] / r["ttft"])
     res["read"] = round(statistics.median(got))
     drafted = accepted = 0
     for name, ask in ASKS.items():
-        rs = [chat(a, [{"role": "user", "content": fresh(ask)}], 500) for _ in range(3)]
+        rs = [chat(a, [{"role": "user", "content": fresh(ask)}], length) for _ in range(times)]
         res[name] = round(statistics.median(r["tps"] for r in rs), 1)
         drafted, accepted = drafted + sum(r["draft"][0] for r in rs), accepted + sum(r["draft"][1] for r in rs)
-    rs = [chat(a, [{"role": "user", "content": fresh("Plan how to add undo to a text editor written in Python. Think it through.")}], 500, think=True) for _ in range(2)]
+    rs = [chat(a, [{"role": "user", "content": fresh("Plan how to add undo to a text editor written in Python. Think it through.")}], length, think=True) for _ in range(2)]
     res["think"] = round(statistics.median(r["tps"] for r in rs), 1)
     if drafted:
         res["draft_ok"] = round(accepted / drafted, 2)
     # the agent loop: thinking is dropped from the history, tool results are added
     msgs = [{"role": "system", "content": fresh(SOURCE[20000:34000])}, {"role": "user", "content": "Review haze/tools.py for bugs, one part at a time. Read the first part."}]
     reread, secs = [], []
-    for i in range(6):
-        r = chat(a, msgs, 250, think=True, tools=TOOL, slot=0)
+    for i in range(4 if a.quick else 6):
+        r = chat(a, msgs, length // 2, think=True, tools=TOOL, slot=0)
         if i:
             secs.append(r["ttft"])
             if r["read"] is not None:
