@@ -1,8 +1,6 @@
 # Haze Code
 
-A coding agent for Windows that runs on your own PC. Tell it what you want and it reads your project, edits the files, runs commands and checks the result in its own browser.
-
-There's no account and no subscription. You download a model once and it runs on your graphics card.
+An agentic coding harness for Windows that runs local models. Tell it what you want and it reads your project, edits the files, runs commands and checks the result in its own browser.
 
 **[Download for Windows](https://github.com/ewanmk/haze-code/releases/latest/download/Haze.Code.Setup.exe)**
 

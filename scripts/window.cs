@@ -15,7 +15,7 @@ using Microsoft.Web.WebView2.Core;
 
 [assembly: AssemblyTitle("Haze Code")]
 [assembly: AssemblyProduct("Haze Code")]
-[assembly: AssemblyDescription("Haze Code, a coding agent for local and API models")]
+[assembly: AssemblyDescription("Haze Code, an agentic coding harness for local models")]
 [assembly: AssemblyCompany("Haze Code")]
 [assembly: AssemblyCopyright("Haze Code")]
 [assembly: AssemblyVersion("@VERSION@.0")]
