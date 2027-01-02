@@ -1,7 +1,6 @@
 # Haze Code
 
-A coding agent for Windows that works with your own models: ones that run on your PC, or ones you reach with an
-API key. It reads and edits files, runs commands, searches the web, looks at images and tests pages in a built-in browser.
+A coding agent for Windows that works with models that run on your own PC. It reads and edits files, runs commands, searches the web, looks at images and tests pages in a built-in browser.
 
 ## [Download Haze Code for Windows](https://github.com/ewanmk/haze-code/releases/latest/download/Haze.Code.Setup.exe)
 
@@ -13,12 +12,6 @@ well: they are 44 GB together and off by default. The installer isn't signed, so
 
 **Give it a model** in Settings > Models. It comes with none:
 
-- **An API key** for OpenAI, Claude, Gemini, OpenRouter and others, or the address of any OpenAI-style server
-  (Ollama, LM Studio, your own). Keys are encrypted by Windows for your account and only sent to that service.
-- **Your Claude plan** (Pro, Max and up), with a token instead of an API key. It needs
-  [Claude Code](https://claude.com/claude-code) installed: Haze Code runs it in the background and lends it its own tools, so
-  permissions and undo work as always. On another PC of yours, install Claude Code (the terminal version, not only the
-  desktop app) and paste the same token: you don't have to sign in there. Use your own token and don't share it.
 - **A download** from Hugging Face. It shows which sizes fit on your graphics card.
 - **A .gguf file** you already have.
 

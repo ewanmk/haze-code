@@ -1,6 +1,6 @@
 "use strict";
-/* The settings dialog: general options, appearance, models and API keys, instructions, MCP servers, skills and hooks. */
-const Set_ = { tab: "general", x: null, at: 0, add: "", hf: {}, online: {}, skill: null, hook: null, note: "" };
+/* The settings dialog: general options, appearance, models, instructions, MCP servers, skills and hooks. */
+const Set_ = { tab: "general", x: null, at: 0, add: "", hf: {}, skill: null, hook: null, note: "" };
 
 async function loadExtras(fresh) {
   if (fresh || !Set_.x || Date.now() - Set_.at > 4000) {
@@ -252,7 +252,7 @@ function hookForm(k, run) {
 async function useModel(m) {
   await setSetting({ model: m.id });
   if (S.snap) S.data.settings.model = m.id;
-  if (m.provider !== "api" && m.downloaded) await api("/api/engine/load", { model: m.id });
+  if (m.downloaded) await api("/api/engine/load", { model: m.id });
   renderEngine(); refreshSettings();
   const intro = $("#thread [data-intro]"); if (intro) { intro.remove(); sessionIntro(); }
   if (!S.snap) showEmpty();
@@ -265,12 +265,12 @@ function progress(job, key) {
   return d;
 }
 
-/* llama.cpp: only needed for models that run on this PC, so it is offered once there is one (or none at all yet) */
+/* llama.cpp, until it is installed */
 function engineRow() {
-  const job = S.data.downloads.engine, local = S.data.models.some(m => m.provider !== "api");
-  if (S.data.engine_installed && !(job && job.state === "running") || !local && S.data.models.length && !job) return null;
+  const job = S.data.downloads.engine;
+  if (S.data.engine_installed && !(job && job.state === "running")) return null;
   const c = el("div", "card notice-card"); c.id = "engineRow";
-  c.append(el("b", null, "Engine for local models"), el("p", null, "Models on this PC run on llama.cpp. It's downloaded once from its official page on GitHub. You don't need it for models with an API key."));
+  c.append(el("b", null, "Engine"), el("p", null, "Models run on llama.cpp. It's downloaded once from its official page on GitHub."));
   if (job && job.state === "running") c.append(progress(job, "engine"));
   else c.append(line(button(`Download ${Set_.x.engine_mb} MB`, async () => { await api("/api/engine/install", {}); }, "btn primary")));
   if (job && job.error) c.append(el("p", "why", job.error));
@@ -291,7 +291,7 @@ function fastRow() {
 function modelList() {
   const list = el("div", "cards"), e = S.data.engine, chosen = currentModel(); list.id = "modelList";
   for (const m of S.data.models) {
-    const c = el("div", "card" + (chosen && chosen.id === m.id ? " on" : "")), top = el("div", "card-top"), api_ = m.provider === "api", live = e.model === m.id, job = S.data.downloads[m.id];
+    const c = el("div", "card" + (chosen && chosen.id === m.id ? " on" : "")), top = el("div", "card-top"), live = e.model === m.id, job = S.data.downloads[m.id];
     const waits = !m.downloaded && !job && S.data.waiting.includes(m.id);           // ticked in the installer, not its turn yet
     const k = n => n >= 1e6 ? n / 1e6 + "M" : Math.round(n / 1024) + "k";
     top.append(el("b", null, m.name), chosen && chosen.id === m.id ? el("span", "tag live", "In use") : "");
@@ -302,10 +302,9 @@ function modelList() {
     if (live && e.state === "loading") act.append(el("small", null, "Loading"));
     act.append(button("Edit", () => { Set_.edit = Set_.edit === m.id ? "" : m.id; refreshList(); }, "btn small"));
     top.append(act);
-    c.append(top, el("small", "spec", [api_ ? (m.on_this_pc ? m.service + ", on this PC" : m.service + ", online") : m.params, m.quant, m.size_gb ? m.size_gb + " GB" : "", k(m.ctx) + " context",
+    c.append(top, el("small", "spec", [m.params, m.quant, m.size_gb ? m.size_gb + " GB" : "", k(m.ctx) + " context",
       m.vision ? "sees images" : "", m.speed ? `about ${m.speed} tokens a second here` : ""].filter(Boolean).join(" \u00b7 ")));
     if (m.blurb) c.append(el("p", null, m.blurb));
-    if (api_ && !m.has_key) c.append(el("p", "why", `${m.service} needs a ${m.service === "Claude plan" ? "token" : "key"}. Connect it again under Add a model.`));
     if (m.tools === false) c.append(el("p", "why", "This model wasn't made for using tools, so it may struggle to edit files and run commands."));
     if (job && job.state === "running") c.append(progress(job, m.id));
     if (waits) c.append(line(el("small", null, "Downloads next"), button("Cancel", async () => { await api("/api/download/cancel", { model: m.id }); await refreshState(); }, "link")));
@@ -319,12 +318,11 @@ function modelList() {
 const refreshList = () => { const l = $("#modelList"); if (l) l.replaceWith(modelList()); };
 
 function modelForm(m) {
-  const f = el("div", "form"), name = field("input", m.name, "Name"), ctx = field("input", m.ctx, "Context, in tokens"), api_ = m.provider === "api";
+  const f = el("div", "form"), name = field("input", m.name, "Name"), ctx = field("input", m.ctx, "Context, in tokens");
   ctx.type = "number"; ctx.step = 1024; ctx.min = 4096; if (m.ctx_max) ctx.max = m.ctx_max;
   const remove = async files => { await api("/api/models/remove", { id: m.id, files }); Set_.edit = ""; await refreshState(); if (S.snap) S.snap = await api("/api/session/" + S.sid); renderEngine(); refreshList(); };
-  f.append(row("Name", "", name), row("Context", (m.ctx_max ? `Up to ${m.ctx_max.toLocaleString()} tokens. ` : "") + (api_ ? "More context can cost more per message." : "More context takes more memory."), ctx));
-  if (api_) { const see = toggle(m.vision, "Sees images", v => { m.vision = v; }); f.append(row("Sees images", "Turn this on if the model accepts pictures.", see)); }
-  else f.append(el("small", "spec", m.path));
+  f.append(row("Name", "", name), row("Context", (m.ctx_max ? `Up to ${m.ctx_max.toLocaleString()} tokens. ` : "") + "More context takes more memory.", ctx));
+  f.append(el("small", "spec", m.path));
   f.append(line(button("Save", async () => { await api("/api/models/change", { id: m.id, name: name.value || m.name, ctx: Math.round(+ctx.value) || m.ctx, vision: m.vision }); Set_.edit = ""; await refreshState(); refreshList(); }, "btn small primary"),
     sureButton("Remove from the list", "Remove it?", () => remove(false)), m.own_file && m.downloaded && sureButton(`Delete the file (${m.size_gb} GB)`, "Delete for good?", () => remove(true))));
   return f;
@@ -334,60 +332,15 @@ function modelForm(m) {
 function addModel() {
   const d = el("div", "add"), ways = el("div", "ways"); d.id = "addModel";
   const way = (id, name, about, run) => { const b = el("button", Set_.add === id ? "on" : ""); b.append(el("b", null, name), el("small", null, about)); b.onclick = run || (() => { Set_.add = Set_.add === id ? "" : id; redrawAdd(); }); ways.append(b); };
-  way("api", "Use an API key", "OpenAI, Claude, Gemini and others, your Claude plan, or a server of your own");
   way("hf", "Download a model", "From Hugging Face. It runs on this PC and stays private");
   way("file", "Pick a file", "A .gguf model you already have", async () => {
     try { complain(""); const r = await api("/api/models/pick", {}); if (r.model) { await refreshState(); showSettings("models"); renderEngine(); } } catch (e) { complain(e.message); }
   });
   d.append(h("Add a model"), ways);
-  if (Set_.add === "api") d.append(apiForm());
   if (Set_.add === "hf") d.append(hfForm());
   return d;
 }
 const redrawAdd = () => { const a = $("#addModel"); if (a) a.replaceWith(addModel()); };
-
-function apiForm() {
-  const o = Set_.online, f = el("form", "form"), x = Set_.x;
-  o.provider = o.provider || "openai";
-  const p = x.providers.find(q => q.id === o.provider), plan = p.id === "claude", base = field("input", o.base, "Address, for example http://localhost:8000/v1");
-  const key = field("input", "", plan ? (p.saved ? "Saved. Paste a new token to replace it" : "Claude token") : p.saved ? "Saved. Type a new key to replace it" : p.local ? "API key, if it needs one" : p.id === "custom" ? "API key, if it needs one" : p.name + " API key"); key.type = "password";
-  f.append(row("Service", "", select(x.providers.map(q => [q.id, q.name]), o.provider, v => { Set_.online = { provider: v }; redrawAdd(); })));
-  if (p.id === "custom") f.append(base);
-  if (!p.local) f.append(key);
-  const go = el("button", "btn primary", "Show its models"), say = el("p", "why");
-  if (plan) f.append(el("p", "hint", "Uses your own Pro or Max plan instead of an API key. Paste your token here. A token from another PC of yours works too, without signing in on this one. No token yet? Get a token opens a window where you sign in to Claude and copy one. It lasts a year. Claude Code has to be installed."));
-  f.append(el("p", "hint", p.local ? "It has to be running already. Nothing leaves this PC."
-    : plan ? "The token is encrypted by Windows for your account and only given to Claude Code. Your messages and the files Claude reads go to Anthropic and count toward your plan's limits."
-    : `The key is encrypted by Windows for your account and only ever sent to ${p.id === "custom" ? "that address" : p.name}. When you use one of its models, your messages and the files it reads go there too, and it may cost money.`),
-    line(go, plan && button("Get a token", () => api("/api/models/claude-token", {}))), say);
-  f.onsubmit = async e => {
-    e.preventDefault(); go.disabled = true; go.textContent = "Connecting"; say.textContent = "";
-    try {
-      o.base = base.value; o.models = (await api("/api/models/connect", { provider: o.provider, base: o.base, key: key.value })).models;
-      await loadExtras(true); redrawAdd(); await refreshState();
-    } catch (err) { say.textContent = err.message; go.disabled = false; go.textContent = "Show its models"; }
-  };
-  if (o.models) {
-    const search = field("input", "", `Search ${several(o.models.length, "model")}`), list = el("div", "pick");
-    const draw = () => {
-      list.innerHTML = "";
-      const q = search.value.toLowerCase(), hits = o.models.filter(m => (m.name + " " + m.remote).toLowerCase().includes(q));
-      for (const m of hits.slice(0, 60)) {
-        const have = S.data.models.some(y => y.remote === m.remote && y.provider === "api"), r = el("div", "pick-row"), l = el("div");
-        l.append(el("b", null, m.name), el("small", null, (m.about || m.remote) + (m.ctx ? ` \u00b7 ${Math.round(m.ctx / 1000)}k context` : "")));
-        r.append(l, have ? el("small", null, "Added") : button("Add", async () => { await api("/api/models/add-api", { provider: o.provider, base: o.base, model: m }); await refreshState(); refreshList(); draw(); renderEngine(); }, "btn small"));
-        list.append(r);
-      }
-      if (!hits.length) {                      // a server that doesn't list its models: add one by name
-        list.append(el("p", "hint", o.models.length ? "Nothing matches." : "It didn't list any models. Type a model's exact name above to add it."));
-        if (search.value.trim()) list.append(button(`Add "${search.value.trim()}"`, async () => { await api("/api/models/add-api", { provider: o.provider, base: o.base, model: { remote: search.value.trim(), thinking: true } }); await refreshState(); refreshList(); search.value = ""; draw(); }, "btn small"));
-      }
-    };
-    search.oninput = draw; search.onkeydown = e => { if (e.key === "Enter") e.preventDefault(); };
-    f.append(search, list); draw();
-  }
-  return f;
-}
 
 function hfForm() {
   const o = Set_.hf, f = el("form", "form"), q = field("input", o.query, "Search, or paste a Hugging Face link"), go = el("button", "btn primary", "Search"), say = el("p", "why"), list = el("div", "pick");

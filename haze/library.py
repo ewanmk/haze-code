@@ -1,4 +1,4 @@
-"""The user's models: files on this PC, downloads from Hugging Face, and models behind an API key.
+"""The user's models: files on this PC and downloads from Hugging Face.
 
 Haze Code ships without any. The list lives in HAZE_HOME/models.json. For a local file, everything the engine
 needs to know (size, context, mixture of experts, draft head) is read from the file itself.
@@ -16,29 +16,11 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import basalt, claude, config, keys, sysinfo
+from . import basalt, config, sysinfo
 
 _FILE = config.HOME / "models.json"
 _lock = threading.RLock()
 UA = {"User-Agent": "haze-code/1.0"}
-
-# name -> (address, how it is spoken to). "custom" is any other server that speaks the OpenAI format, and "claude" has
-# no address: it goes through the Claude Code program (claude.py).
-PROVIDERS = {
-    "anthropic": ("Anthropic", "https://api.anthropic.com", "anthropic"),
-    "claude": ("Claude plan", "", "claude"),
-    "openai": ("OpenAI", "https://api.openai.com/v1", "openai"),
-    "google": ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "openai"),
-    "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1", "openai"),
-    "deepseek": ("DeepSeek", "https://api.deepseek.com/v1", "openai"),
-    "mistral": ("Mistral", "https://api.mistral.ai/v1", "openai"),
-    "groq": ("Groq", "https://api.groq.com/openai/v1", "openai"),
-    "xai": ("xAI", "https://api.x.ai/v1", "openai"),
-    "lmstudio": ("LM Studio (this PC)", "http://127.0.0.1:1234/v1", "openai"),
-    "ollama": ("Ollama (this PC)", "http://127.0.0.1:11434/v1", "openai"),
-    "custom": ("Other server", "", "openai"),
-}
-
 
 # --- the list -----------------------------------------------------------------
 
@@ -56,11 +38,8 @@ def _save(models):
 
 
 def catalog() -> list[dict]:
-    models = _load()
+    models = [m for m in _load() if m.get("files")]        # up to 1.8.0 there were online models too: their entries stay in the file, unused
     for m in models:
-        if m.get("provider") == "api":
-            m["downloaded"] = True
-            continue
         m["path"] = str(config.MODELS / m["files"]["model"])          # a full path stays as it is
         mm = m["files"].get("mmproj")
         m["mmproj_path"] = str(config.MODELS / mm) if mm else ""
@@ -70,6 +49,12 @@ def catalog() -> list[dict]:
 
 def get_model(model_id: str) -> dict | None:
     return next((m for m in catalog() if m["id"] == model_id), None)
+
+
+def usable(model_id: str) -> str:
+    """This model, or the first one that is ready when it isn't in the list."""
+    models = catalog()
+    return model_id if any(m["id"] == model_id for m in models) else next((m["id"] for m in models if m["downloaded"]), "")
 
 
 def put(entry: dict) -> dict:
@@ -107,8 +92,6 @@ def remove(model_id: str, delete_files=False) -> None:
             return
         rest = [m for m in models if m is not gone]
         _save(rest)
-    if gone.get("key") and not any(m.get("key") == gone["key"] for m in rest):
-        keys.save(gone["key"], "")               # nothing uses this key any more, so don't keep it
     if delete_files and gone.get("files"):
         kept = {str(config.MODELS / f) for m in rest for f in [*(m.get("files") or {}).values(), *m.get("parts", [])]}
         for f in [*gone["files"].values(), *gone.get("parts", [])]:
@@ -309,114 +292,12 @@ def hf_download(repo: str, file: str) -> dict:
     return entry
 
 
-# --- models behind an API key ---------------------------------------------------
-
-def _headers(style: str, key: str) -> dict:
-    h = dict(UA)
-    if key and style == "anthropic":
-        h.update({"x-api-key": key, "anthropic-version": "2026-10-21"})
-    elif key:
-        h["Authorization"] = "Bearer " + key
-    return h
-
-
-def _clean_base(url: str) -> str:
-    url = url.strip().rstrip("/")
-    u = urllib.parse.urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname:
-        raise ValueError("The address should start with https:// (or http:// for a server on this PC).")
-    local = u.hostname in ("localhost", "127.0.0.1", "::1") or re.match(r"(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.", u.hostname)
-    if u.scheme == "http" and not local:
-        raise ValueError("Use https:// for a server on the internet, so your key isn't sent in the open.")
-    return re.sub(r"/chat/completions$", "", url)
-
-
-def api_models(provider: str, base: str = "", key: str = "") -> list[dict]:
-    """Ask a provider which models this key can use. A key that works is saved."""
-    if provider not in PROVIDERS:
-        raise ValueError("Unknown provider.")
-    title, default, style = PROVIDERS[provider]
-    if style == "claude":
-        token = claude.clean_token(key)
-        out = claude.models(token or keys.get(provider))
-        if token:
-            keys.save(provider, token)
-        return out
-    if style == "anthropic" and key.strip().startswith("sk-ant-oat"):
-        raise ValueError("That's a Claude plan token, not an API key. Choose Claude plan as the service for it.")
-    base = _clean_base(base or default)
-    slot = provider if provider != "custom" else "custom:" + base
-    secret = key.strip() or keys.get(slot)
-    out, after = [], ""
-    while True:
-        url = base + ("/v1/models?limit=1000" + after if style == "anthropic" else "/models")
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=_headers(style, secret)), timeout=20) as r:
-                page = json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            raise ValueError({401: f"{title} didn't accept that key.", 403: f"{title} says this key isn't allowed to do that.",
-                              400: f"{title} didn't accept that key."}.get(e.code, f"{title} answered with an error ({e.code})."))
-        except (OSError, ValueError):
-            raise ValueError(f"Couldn't reach {title} at {base}." + (" Is it running?" if "127.0.0.1" in base else ""))
-        out += [_api_info(x, style) for x in page.get("data") or [] if x.get("id")]
-        if style != "anthropic" or not page.get("has_more"):
-            break
-        after = "&after_id=" + urllib.parse.quote(page["last_id"])
-    if key.strip():
-        keys.save(slot, key.strip())
-    out = [x for x in out if not re.search(r"embed|whisper|tts|dall-e|moderation|imagen|veo|-image|transcribe|realtime|rerank", x["remote"], re.I)]
-    return out
-
-
-def _leaf(d, *path):
-    for p in path:
-        d = d.get(p) if isinstance(d, dict) else None
-    return d
-
-
-def _api_info(x: dict, style: str) -> dict:
-    remote = x["id"].removeprefix("models/")
-    if style == "anthropic":
-        cap = x.get("capabilities") or {}
-        return {"remote": remote, "name": x.get("display_name") or remote, "ctx": x.get("max_input_tokens") or 200_000,
-                "max_out": x.get("max_tokens") or 32000, "vision": bool(_leaf(cap, "image_input", "supported") is not False),
-                "effort": [e for e in ("low", "medium", "high", "max") if _leaf(cap, "effort", e, "supported")],
-                "thinking": bool(_leaf(cap, "thinking", "types", "adaptive", "supported"))}
-    kinds = _leaf(x, "architecture", "input_modalities")                      # OpenRouter says; others don't
-    guess = re.search(r"gpt-[4-9]|o[34]|gemini|claude|vision|-vl|pixtral|grok-[4-9]|llama-4|gemma-?[34]", remote, re.I)
-    return {"remote": remote, "name": x.get("name") or remote,
-            "ctx": int(x.get("context_length") or x.get("context_window") or x.get("max_context_length") or 128_000),
-            "vision": "image" in kinds if kinds else bool(guess), "thinking": True}
-
-
-def add_api(provider: str, model: dict, base: str = "") -> dict:
-    title, default, style = PROVIDERS[provider]
-    base = _clean_base(base or default) if style != "claude" else ""
-    slot = provider if provider != "custom" else "custom:" + base
-    remote = str(model.get("remote") or "").strip()
-    if not remote:
-        raise ValueError("Enter the model's name.")
-    for m in catalog():
-        if m.get("remote") == remote and m.get("base") == base:
-            raise ValueError(f"{m['name']} is already in your list.")
-    name = model.get("name") or remote
-    return put({"id": _new_id(name), "name": name, "provider": "api", "service": title.split(" (")[0], "style": style, "base": base,
-                "key": slot, "remote": remote, "kind": "api", "quant": "", "params": title.split(" (")[0], "size_gb": 0, "blurb": "",
-                "ctx": min(int(model.get("ctx") or 128_000), 200_000), "ctx_max": int(model.get("ctx") or 128_000),
-                "max_out": model.get("max_out"), "effort": model.get("effort") or [],
-                "vision": bool(model.get("vision")), "thinking": bool(model.get("thinking"))})
-
-
 def public(m: dict) -> dict:
     """What the page may know about a model."""
     out = {k: m.get(k) for k in ("id", "name", "params", "quant", "size_gb", "ctx", "ctx_max", "vision", "thinking", "blurb",
-                                 "downloaded", "kind", "speed", "provider", "service", "remote", "repo", "tools")}
-    if m.get("provider") == "api":
-        out["on_this_pc"] = urllib.parse.urlparse(m["base"]).hostname in ("127.0.0.1", "localhost", "::1")
-        out["has_key"] = out["on_this_pc"] or m["key"] in keys.names()
-    else:
-        out["own_file"] = config.MODELS.resolve() in Path(m["path"]).resolve().parents
-        out["path"] = m["path"]
+                                 "downloaded", "kind", "speed", "repo", "tools")}
+    out["own_file"] = config.MODELS.resolve() in Path(m["path"]).resolve().parents
+    out["path"] = m["path"]
     return out
 
 

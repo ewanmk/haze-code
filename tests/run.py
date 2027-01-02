@@ -10,7 +10,7 @@ here = Path(__file__).parent
 parts = re.split(r"^class (\w+)", (here / "test_haze.py").read_text(encoding="utf-8"), flags=re.M)
 tests = {name: len(re.findall(r"^    def test_", body, re.M)) for name, body in zip(parts[1::2], parts[2::2])}
 groups = [g for g, n in tests.items() if n]
-SLOW = ["Claude", "Jobs", "NewTools", "FinishHooks", "CommandHooks", "EditHooks", "Agent"]          # these first, so none is left running alone at the end
+SLOW = ["Jobs", "NewTools", "FinishHooks", "CommandHooks", "EditHooks", "Agent"]          # these first, so none is left running alone at the end
 groups.sort(key=lambda g: SLOW.index(g) if g in SLOW else len(SLOW))
 
 

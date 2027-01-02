@@ -175,7 +175,7 @@ function showEmpty() {
   const n = $("#emptyTpl").content.cloneNode(true), add = n.querySelector('[data-act="model"]'), folder = n.querySelector('[data-act="folder"]');
   const none = !S.data.models.length;
   n.querySelector("[data-about]").textContent = none
-    ? "First, give it a model: a file on this PC, a download, or one you reach with an API key."
+    ? "First, give it a model: a file on this PC or a download."
     : "Pick a project folder. The model reads, edits and runs code in it.";
   add.hidden = !none; add.onclick = () => openSettings("models"); folder.classList.toggle("primary", !none);
   folder.onclick = openFolderDlg;
@@ -197,10 +197,10 @@ const STARTERS = [
   "Suggest three improvements, smallest first.",
 ];
 function sessionIntro() {
-  const m = currentModel(), warm = m && (m.provider === "api" || S.data.engine.state === "ready" && S.data.engine.model === m.id);
+  const m = currentModel(), warm = m && S.data.engine.state === "ready" && S.data.engine.model === m.id;
   const box = el("div", "session-intro"); box.dataset.intro = "1";
   box.append(el("span", "mark"), el("h2", null, baseName(S.snap.root)),
-    el("p", null, !m ? "There's no model yet." : warm ? `${m.name} is ready.` : m.provider !== "api" && !m.downloaded ? `${m.name} isn't downloaded yet.` : `${m.name} loads with your first message.`));
+    el("p", null, !m ? "There's no model yet." : warm ? `${m.name} is ready.` : !m.downloaded ? `${m.name} isn't downloaded yet.` : `${m.name} loads with your first message.`));
   if (!m) { const b = el("button", "btn primary", "Add a model"); b.onclick = () => openSettings("models"); box.append(b); $("#thread").append(box); return; }
   const list = el("div", "starters");
   for (const t of STARTERS) { const b = el("button", null, t); b.onclick = () => { input.value = t; autosize(); input.focus(); }; list.append(b); }
@@ -715,16 +715,15 @@ function downloadState(m) {
   return job ? `Downloading \u00b7 ${job.total ? Math.min(99, Math.floor(100 * job.done / job.total)) : 0}%` : "Not downloaded";
 }
 function renderEngine() {
-  const e = S.data.engine, m = currentModel(), online = m && m.provider === "api";
+  const e = S.data.engine, m = currentModel();
   const words = { idle: "Not loaded", loading: `Loading${e.elapsed ? " \u00b7 " + e.elapsed + "s" : ""}`, ready: "Ready", error: "Failed to load" };
-  const state = online ? (m.has_key ? "ready" : "error") : m && e.model && e.model !== m.id ? "idle" : e.state;
+  const state = m && e.model && e.model !== m.id ? "idle" : e.state;
   $("#engineLed").className = "led " + (m ? state : "");
-  $("#engineState").textContent = !m ? "No model yet" : online ? (!m.has_key ? "Needs an API key" : m.on_this_pc ? "On this PC" : "Online") : m.downloaded ? words[state] || state : downloadState(m);
+  $("#engineState").textContent = !m ? "No model yet" : m.downloaded ? words[state] || state : downloadState(m);
   $("#engineName").textContent = m ? m.name : "Add a model";
-  $("#engineMeta").textContent = !m ? "" : online ? (m.on_this_pc ? m.service : `Your chats go to ${m.service === "Claude plan" ? "Anthropic" : m.service}`)
-    : [m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");
+  $("#engineMeta").textContent = !m ? "" : [m.params, m.quant, state === "ready" && e.vision ? "sees images" : ""].filter(Boolean).join(" \u00b7 ");
   // with this much taken, part of the model has to run from normal RAM
-  if (!online && state === "ready" && e.others_mib > 2600) $("#engineMeta").textContent = `Slower right now: other apps hold ${(e.others_mib / 1024).toFixed(1)} GB of the GPU. Close some and reload it.`;
+  if (state === "ready" && e.others_mib > 2600) $("#engineMeta").textContent = `Slower right now: other apps hold ${(e.others_mib / 1024).toFixed(1)} GB of the GPU. Close some and reload it.`;
   renderControls();
 }
 $("#engineCard").onclick = () => openSettings("models");
