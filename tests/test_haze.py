@@ -15,7 +15,7 @@ from unittest import mock
 os.environ["HAZE_HOME"] = tempfile.mkdtemp(prefix="haze-test-")
 os.environ["HAZE_PORT"] = "17870"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import agent, basalt, config, engine, firstrun, hooks, library, llm, mcp, server, skills, tools, web  # noqa: E402
+from haze import agent, basalt, checks, config, engine, firstrun, hooks, library, llm, mcp, server, skills, stacks, tools, web  # noqa: E402
 
 
 class FakeModel(BaseHTTPRequestHandler):
@@ -1011,6 +1011,132 @@ class Engine(unittest.TestCase):
         self.assertTrue(Path(ours[ours.index("--chat-template-file") + 1]).is_file())
         self.assertNotIn("--no-reasoning-preserve", ours)
         self.assertIn("--no-reasoning-preserve", other)
+
+
+class Checks(Base):
+    def test_finds_what_is_wrong(self):
+        self.put("there.css", "")
+        for name, text, want in (("a.py", "def f(:\n", "line 1"), ("b.json", '{"a": 1,}', "line 1"), ("ok.py", "x = 1\n", ""), ("ok.json", "[1]", ""),
+                                 ("c.html", '<link rel="stylesheet" href="there.css"><img src="gone.png">', "gone.png doesn't exist"),
+                                 ("d.html", '<p id="a"></p><p id="a"></p>', "used twice"),
+                                 ("ok.html", '<script src="https://x.y/z.js"></script><img src="{{ url }}"><a href="later.html">x</a><img src="/static/a.png">', "")):
+            found = "\n".join(checks.look(self.put(name, text)))
+            self.assertIn(want, found) if want else self.assertEqual(found, "", name)
+
+    def test_javascript(self):
+        if not checks.shutil.which("node"):
+            self.skipTest("no Node on this PC")
+        self.assertIn("SyntaxError", "".join(checks.look(self.put("a.js", "const a = ;\n"))))
+        self.assertEqual(checks.look(self.put("b.js", "import x from './x.js';\nexport default x;\n")), [])
+        self.assertIn("line 3", "".join(checks.look(self.put("c.html", "<p>\n<script>\nlet a = ;\n</script>"))))
+
+    def test_old_mistakes_are_left_alone(self):
+        p = self.put("a.py", "def f(:\n")
+        self.assertEqual(checks.run([str(p)], {str(p): "def f(:\n"}, lambda x: x.name), "")
+        self.assertIn("a.py, line 1", checks.run([str(p)], {str(p): "x = 1\n"}, lambda x: x.name))
+        self.assertEqual(checks.run([str(self.dir / "gone.py")], {}, lambda x: x.name), "")
+
+    def test_the_model_is_sent_back(self):
+        self.s.mode = "bypass"
+        FakeModel.script = [("", [("write_file", {"path": "a.py", "content": "def f(:\n"})]), ("Done.", []),
+                            ("", [("write_file", {"path": "a.py", "content": "x = 1\n"})]), ("Fixed.", [])]
+        self.s.submit("make a.py")
+        self.finish()
+        self.assertEqual((self.dir / "a.py").read_text(), "x = 1\n")
+        self.assertIn("a.py, line 1", FakeModel.seen[2]["messages"][-1]["content"])
+        self.assertEqual(FakeModel.script, [])
+
+
+class Stacks(Base):
+    def setUp(self):
+        super().setUp()
+        config.MODELS.mkdir(parents=True, exist_ok=True)
+        for i in ("one", "two", "three"):
+            (config.MODELS / f"{i}.gguf").touch()
+            library.put({"id": i, "name": i.title(), "files": {"model": f"{i}.gguf"}, "ctx": 32768, "kind": "moe", "size_gb": 1, "thinking": True})
+        for s in stacks.catalog():
+            stacks.remove(s["id"])
+        self.stack = stacks.put("Pair", {"build": "one", "check": "two"})
+        self.s.model_id, self.s.mode = self.stack["id"], "bypass"
+        self.used = []
+        self.s._ensure_model = lambda: self.used.append(self.s.model()["id"]) or True
+        self.build = [("", [("write_file", {"path": "a.py", "content": "def add(a, b):\n    total = a - b\n    return total\n"})]), ("Built it.", [])]
+
+    def tearDown(self):
+        for i in ("one", "two", "three"):
+            library.remove(i)
+
+    def test_what_a_stack_may_be(self):
+        for name, roles in (("", {"build": "one"}), ("X", {"check": "one"}), ("X", {"build": "nope"}), ("pair", {"build": "one"})):
+            with self.assertRaises(ValueError):
+                stacks.put(name, roles)
+        stacks.put("Pair", {"build": "two"}, self.stack["id"])
+        self.assertEqual(stacks.model_for(self.stack["id"]), "two")
+        self.assertEqual(stacks.model_for(self.stack["id"], "check"), "two")
+        self.assertEqual(stacks.model_for("one", "check"), "one")
+        library.remove("two")
+        self.assertIsNone(stacks.get(self.stack["id"]))                        # no builder any more
+        self.assertIn(stacks.usable(self.stack["id"]), ("one", "three"))
+
+    def test_who_looks_at_what(self):
+        self.assertEqual(stacks.called_for(["a.py"], "x = 1"), ["check"])
+        self.assertEqual(stacks.called_for(["a.css"], "password = x"), ["check", "design", "security"])
+        self.assertEqual(stacks.stages(self.stack["id"], ["check", "design"]), [("two", ["check", "design"])])
+        full = stacks.put("Three", {"build": "one", "check": "two", "security": "three", "design": "one"})["id"]
+        self.assertEqual(stacks.stages(full, ["check", "design", "security"]), [("two", ["check"]), ("three", ["security"])])
+        self.assertEqual(stacks.stages("one", ["check"]), [])
+
+    def test_the_checker_takes_over_and_the_builder_hears_of_it(self):
+        FakeModel.script = self.build + [("", [("read_file", {"path": "a.py"})]), ("", [("edit_file", {"path": "a.py", "old_string": "a - b", "new_string": "a + b"})]),
+                                         ("add() adds now.", []), ("Hello again.", [])]
+        self.s.submit("write add(a, b) in a.py")
+        self.finish()
+        self.assertEqual(self.used, ["one", "two"])
+        self.assertIn("a + b", (self.dir / "a.py").read_text())
+        first = FakeModel.seen[2]["messages"]
+        self.assertEqual(len(first), 2)                                        # a conversation of its own
+        self.assertIn("# Your part", first[0]["content"])
+        self.assertIn("write add(a, b) in a.py", first[1]["content"])
+        self.assertIn("+    total = a - b", first[1]["content"])
+        self.assertEqual(self.s.display[-1]["text"], "add() adds now.")
+        self.assertNotIn("# Your part", self.s.system)
+        self.assertEqual(self.s.messages[-1]["content"], "Built it.")
+        self.s.submit("hi")
+        self.finish()
+        told = FakeModel.seen[-1]["messages"][-1]["content"]
+        self.assertIn("edited a.py", told)
+        self.assertIn("add() adds now.", told)
+        self.assertEqual(self.used[-1], "one")
+
+    def test_an_answer_needs_no_checker(self):
+        FakeModel.script = [("42.", [])]
+        self.s.submit("what is 6 * 7?")
+        self.finish()
+        self.assertEqual(self.used, ["one"])
+
+    def test_stop_during_a_stage(self):
+        FakeModel.script = self.build + ["hang"]
+        self.s.submit("go")
+        for _ in range(100):
+            if self.s.aside and len(FakeModel.seen) == 3:
+                break
+            time.sleep(0.05)
+        self.s.save()                                                          # as if Haze Code closed now
+        saved = json.loads(self.s.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["messages"][-1]["content"], "Built it.")
+        self.s.stop()
+        self.finish()
+        self.assertIsNone(self.s.aside)
+        self.assertEqual(self.s.messages[-1]["content"], "Built it.")
+        self.assertEqual(self.s.model()["id"], "one")
+
+    def test_a_checker_that_fails_to_load(self):
+        self.s._ensure_model = lambda: self.s.model()["id"] == "one"
+        FakeModel.script = list(self.build)
+        self.s.submit("go")
+        self.finish()
+        self.assertEqual(self.s.messages[-1]["content"], "Built it.")
+        self.assertFalse(self.s.busy)
 
 
 class Basalt(unittest.TestCase):

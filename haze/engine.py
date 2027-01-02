@@ -70,6 +70,10 @@ def is_qwen4(m: dict) -> bool:
     return "qwen4" in Path(m.get("path") or "").name.lower()
 
 
+def is_glimmer(m: dict) -> bool:
+    return "glimmer" in Path(m.get("path") or "").name.lower()
+
+
 def _pid_alive(pid: int) -> bool:
     if os.name != "nt":
         try:

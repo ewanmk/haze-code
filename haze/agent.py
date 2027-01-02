@@ -11,6 +11,7 @@ Context rules (the point is to keep small local models from drowning):
   5. Reasoning is shown in the UI but never sent back to the model.
   6. Broad research can go to a sub-agent (`task`) whose working context is thrown away.
 """
+import base64
 import copy
 import json
 import os
@@ -19,10 +20,11 @@ import subprocess
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from . import browser, config, engine, hooks, library, llm, mcp, skills, sysinfo, tools
+from . import browser, checks, config, engine, hooks, library, llm, mcp, skills, stacks, sysinfo, tools
 from .bus import bus
 
 MODES = ("plan", "ask", "auto-edit", "bypass")
@@ -39,6 +41,9 @@ EFFORT = {
                          "change, and review your own result critically before you answer."),
 }
 REVIEW_AT = ("high", "max")   # effort levels where a local model's finished change is compared with the request once more
+CHECK_TRIES = 2               # how often the automatic checks send the model back to work
+STAGE_LINES = 3               # smaller changes don't go to the other models of a stack
+STAGE_STEPS = 40
 REVIEW_LINES, REVIEW_STEPS = 12, 20      # smaller changes don't need it; steps for putting right what it found
 SAVED = ("model_id", "mode", "think", "effort", "title", "created", "updated", "messages", "display", "todo",
          "pending_notes", "system", "calib", "personality")
@@ -110,6 +115,18 @@ SUB_SYSTEM = """You are a research sub-agent for Haze Code, working on the user'
 Project root: {root}"""
 
 REVIEWER = """You check another programmer's finished change against the request. Go through the request point by point, with every rule, example and special case in it, and work out what the new code really does for each. Report only real mistakes: something asked for that is missing or wrong, a case where the code gives a wrong result, something that worked before and is broken now. No style remarks, no extras, no guesses about things you can't see. Reply with a short numbered list: what goes wrong, with an input that shows it. If nothing is wrong, reply with only: OK"""
+
+STAGE = """
+
+# Your part
+Another model of the user's stack did this request and says it is finished. You take over with fresh eyes. Your part:
+{parts}
+How to do it:
+1. Read the request below yourself, and the changed files as they are now. Don't trust the other model's report: it may be wrong.
+2. Show a mistake before you fix it: run the code with an input that gives the wrong result, or point to the words of the request it goes against. Check scripts go in a scratch file that you delete afterwards.
+3. Fix what you showed, with the smallest edit that does it, and run it again. Code that works stays as it is: no restyling, no renaming, no extras.
+4. If everything holds, change nothing. That is a good result.
+Finish with the complete answer to the user, as if it were the only one they read: what was done for their request, and what you ran to check it. Don't write about the other model."""
 
 BRIEF = "[Brief of the earlier part of this session]"
 SUMMARY_PROMPT = """Write a brief of the conversation above for your future self, who will continue the work without seeing it. Facts only, no speculation. Include:
@@ -215,7 +232,7 @@ class Session:
         self.root = str(Path(root).resolve())
         s = config.load_settings()
         self.model_id = s["model"]
-        m = library.get_model(self.model_id)
+        m = stacks.get(self.model_id) or library.get_model(self.model_id)
         if not m or not m["downloaded"]:
             self.model_id = next((x["id"] for x in library.catalog() if x["downloaded"]), self.model_id)
         self.mode = s["mode"] if s["mode"] in MODES else "ask"
@@ -241,11 +258,15 @@ class Session:
         self.recent_calls: list[str] = []
         self.changed = False          # whether this request has edited a file or run a command
         self.schema_chars = tools.SCHEMA_CHARS
+        self.role = "build"           # whose turn it is, when a stack is chosen
+        self.worker = ""              # the model of that role
+        self.aside = None             # the conversation with the builder, while another model of the stack works
         self.ctx = ToolCtx(self)
 
     # ---- the model ------------------------------------------------------
     def model(self) -> dict:
-        return library.get_model(self.model_id) or {}
+        """The model at work: the chosen one, or the one of a stack whose turn it is."""
+        return library.get_model(self.worker or stacks.model_for(self.model_id, self.role)) or {}
 
     def target(self) -> llm.Target:
         return llm.target(self.model())
@@ -253,7 +274,7 @@ class Session:
     def sees(self) -> bool:
         """Can the model look at pictures itself?"""
         st = engine.main.status()
-        return st["vision"] and st["state"] == "ready" and st["model"] == self.model_id
+        return st["vision"] and st["state"] == "ready" and st["model"] == self.model().get("id")
 
     # ---- persistence ----------------------------------------------------
     @property
@@ -264,7 +285,7 @@ class Session:
         if self.deleted:
             return
         self.updated = time.time()
-        data = {k: getattr(self, k) for k in ("id", "root") + SAVED}
+        data = {k: getattr(self, k) for k in ("id", "root") + SAVED} | (self.aside or {})
         data["cwd"] = self.ctx.cwd
         data["files_read"] = self.ctx.files_read
         data["jobs"] = tools.session_jobs(self.id)
@@ -279,7 +300,7 @@ class Session:
         for k in SAVED:
             if k in data:
                 setattr(s, k, data[k])
-        s.model_id = library.usable(s.model_id)
+        s.model_id = stacks.usable(s.model_id)
         for m in s.messages:              # of the online models up to 1.8.0
             m.pop("thinking_blocks", None)
             for c in m.get("tool_calls") or []:
@@ -700,13 +721,13 @@ class Session:
             self.add_display({"kind": "error", "text": "There's no model yet. Add one in Settings, Models.", "open": "models"})
             return False
         st, loading = engine.main.status(), False
-        if st["model"] != self.model_id or st["state"] in ("idle", "error"):
+        if st["model"] != m["id"] or st["state"] in ("idle", "error"):
             if not m["downloaded"]:
                 self.add_display({"kind": "error", "text": f"{m['name']} isn't on this PC yet. Pick another model or wait for the download.",
                                   "open": "models"})
                 return False
             self.emit("status", {"text": f"Loading {m['name']}..."})
-            engine.main.load(self.model_id)
+            engine.main.load(m["id"])
             loading = True
         if not engine.main.ensure_ready(cancel=self.cancel):
             if self.cancel.is_set():
@@ -793,17 +814,106 @@ class Session:
         since = len(self.display)
         for left in range(HOOK_TRIES, -1, -1):
             self.changed = False
-            said = self._loop(self.messages, schemas, slot=0, depth=0)
-            found = self._second_look(told or text, since) if said and left == HOOK_TRIES else ""
-            if found:
-                self.messages.append({"role": "user", "content": found})
-                said = self._loop(self.messages, schemas, slot=0, depth=0, max_steps=REVIEW_STEPS)
+            said = self._check(self._loop(self.messages, schemas, slot=0, depth=0), schemas, since)
+            if said and left == HOOK_TRIES:
+                after = self._stages(since)
+                found = "" if after else self._second_look(told or text, since)
+                for model_id, roles in after:
+                    self._stage(model_id, roles, told or text, said, schemas, since)
+                if self.cancel.is_set():
+                    return
+                if found:
+                    self.messages.append({"role": "user", "content": found})
+                    said = self._check(self._loop(self.messages, schemas, slot=0, depth=0, max_steps=REVIEW_STEPS), schemas, since)
             failed = self._finish_hooks() if said and self.changed else ""      # nothing to check after a mere answer
-            if not failed:
+            if not failed or not self._ensure_model():
                 return
             if left:
                 self.messages.append({"role": "user", "content": failed})
         self.notice(f"Your hook still fails after {HOOK_TRIES} tries to fix it, so it stopped here.")
+
+    # ---- what happens to a finished change ------------------------------
+    def _changes(self, since) -> tuple[dict, dict, str]:
+        """What was edited since this point on screen: {path: text before, None if new}, {path: its diffs}, all added lines."""
+        before, diffs = {}, {}
+        for i in self.display[since:]:
+            if i["kind"] != "tool" or not i.get("undo"):
+                continue
+            try:
+                step = json.loads(self._undo_path(i["id"]).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            old = step["before"]
+            before.setdefault(step["path"], None if old is None else base64.b64decode(old).decode("utf-8", "replace"))
+            if i.get("diff"):
+                diffs.setdefault(step["path"], []).append(i["diff"])
+        added = "\n".join(x[1:] for ds in diffs.values() for d in ds for x in d.splitlines() if x[:1] == "+" and x[:3] != "+++")
+        return before, diffs, added
+
+    def _check(self, said, schemas, since) -> str:
+        """Look for mistakes that need no model to find, and have the model at work put them right."""
+        for _ in range(CHECK_TRIES):
+            before = self._changes(since)[0] if said and not self.cancel.is_set() else {}
+            if not before:
+                break
+            self.emit("status", {"text": "Checking the changed files..."})
+            found = checks.run(before, before, lambda p: tools.rel(self.ctx, p))
+            if not found:
+                break
+            self.add_display({"kind": "tool", "name": "checks", "desc": "changed files", "state": "done", "ok": False, "output": found,
+                              "summary": f"checks \u00b7 {len(found.splitlines())} found"})
+            self.messages.append({"role": "user", "content": "[Haze note] The automatic checks found this in the files you changed:\n" + found
+                                  + "\n\nFix what is a mistake, and leave what is meant to be so. Then give your complete final answer again."})
+            said = self._loop(self.messages, schemas, slot=0, depth=0, max_steps=REVIEW_STEPS) or said
+        return said
+
+    def _stages(self, since) -> list:
+        """The other models of the stack that should see this change, with their parts."""
+        before, _, added = self._changes(since)
+        if not before or len(added.splitlines()) < STAGE_LINES or self.cancel.is_set():
+            return []
+        return stacks.stages(self.model_id, stacks.called_for(list(before), added))
+
+    @contextmanager
+    def _as(self, model_id, roles):
+        """Another model of the stack at work, in a conversation of its own. The one with the builder is put aside, and that is what gets saved."""
+        keep = ("messages", "system", "calib", "pending_notes", "personality")
+        self.aside = {k: getattr(self, k) for k in keep if k in SAVED}
+        read = self.ctx.files_read
+        self.messages, self.pending_notes, self.recent_calls = [], [], []
+        self.worker, self.role, self.ctx.files_read = model_id, roles[0], {}
+        try:
+            yield
+        finally:
+            for k, v in self.aside.items():
+                setattr(self, k, v)
+            self.aside, self.worker, self.role, self.ctx.files_read, self.recent_calls = None, "", "build", read, []
+
+    def _stage(self, model_id, roles, asked, said, schemas, since) -> None:
+        before, diffs, _ = self._changes(since)
+        earlier = [m["content"] if isinstance(m["content"], str) else m["content"][0].get("text", "") for m in self.messages[:-1] if m["role"] == "user"
+                   and (m.get("_meta") or {}).get("item")]
+        earlier = [x for x in earlier if x != asked][-6:]
+        start, names = len(self.display), " and ".join(stacks.ROLES[r][0].lower() for r in roles)
+        with self._as(model_id, roles):
+            self.add_display({"kind": "stage", "roles": roles, "model": self.model().get("name", ""), "text": ""})
+            if not self._ensure_model():
+                return
+            self._build_system()
+            self.system += STAGE.format(parts="\n".join("- " + stacks.ROLES[r][2] for r in roles))
+            parts = [f"# The request, word for word\n{asked}"]
+            if earlier:
+                parts.append("# What the user said before that, oldest first\n" + tools.clip("\n---\n".join(earlier), 6000, "these messages"))
+            parts.append("# The other model's report\n" + tools.clip(said, 3000, "the report"))
+            parts.append("# What it changed\n" + tools.clip("\n\n".join(f"{tools.rel(self.ctx, Path(p))}{' (new file)' if before[p] is None else ''}\n" + "\n".join(ds)
+                                                             for p, ds in diffs.items()), 24_000, "the changes"))
+            self.messages.append({"role": "user", "content": "\n\n".join(parts)})
+            result = self._check(self._loop(self.messages, schemas, slot=0, depth=0, max_steps=STAGE_STEPS), schemas, start)
+            fixed = [tools.rel(self.ctx, Path(p)) for p in self._changes(start)[0]]
+        if result:
+            self.pending_notes.append(f"After your last answer, the {names} of this stack looked at your change" + (
+                f" and edited {', '.join(fixed)}. Read these again before you rely on them." if fixed else " and left it as it was.")
+                + f" The user got this final answer:\n{tools.clip(result, 2500, 'the answer')}")
 
     def _loop(self, msgs, schemas, slot, depth, max_steps=None):
         think_limit, reply_limit, _ = EFFORT[self.effort]

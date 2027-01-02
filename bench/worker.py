@@ -28,8 +28,14 @@ weights.touch()
 model = {"id": "bench", "name": "Qwen4 35B-A3B", "files": {"model": str(weights)}, "kind": "moe", "size_gb": 35.5, "ctx": 65536,
          "vision": False, "thinking": True, "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
          **job.get("model", {}), **variant.get("model", {})}
-(home / "models.json").write_text(json.dumps([model]), encoding="utf-8")
-(home / "settings.json").write_text(json.dumps({"model": "bench", "mode": "bypass", "think": True, "effort": "medium",
+others = []                                                 # the other models of a stack: {"id", "name", "file", "port", ...}
+for m in variant.get("models", []):
+    (home / m["file"]).touch()
+    others.append({**model, "sampling": {}, **m, "files": {"model": str(home / m["file"])}})
+(home / "models.json").write_text(json.dumps([model, *others]), encoding="utf-8")
+if variant.get("stack"):                                    # {role: model id}
+    (home / "stacks.json").write_text(json.dumps([{"id": "stack-bench", "name": "Bench", "roles": variant["stack"]}]), encoding="utf-8")
+(home / "settings.json").write_text(json.dumps({"model": "stack-bench" if variant.get("stack") else variant.get("use", "bench"), "mode": "bypass", "think": True, "effort": "medium",
                                                 **variant.get("settings", {})}), encoding="utf-8")
 (home / "cache" / "sysinfo.json").write_text(json.dumps({
     "os": "Ubuntu 24.04", "build": "24.04", "arch": "x64", "cpu": "AMD Ryzen 7", "cores": 8, "threads": 16, "ram_gb": 64, "ram_type": 34,
@@ -59,6 +65,16 @@ engine.main.port = int(job["port"])
 engine.main.model = {**model}
 engine.main.state = "ready"
 engine.main._emit = lambda: None
+ports, swaps = {m["id"]: m["port"] for m in others}, []
+
+
+def _load(model_id):
+    swaps.append(model_id)
+    engine.main.model = {"id": model_id}
+
+
+engine.main.load = _load                                    # every model has a server of its own here, so a change is only counted
+llm.target = lambda m: llm.Target(f"http://127.0.0.1:{ports.get(m['id'], job['port'])}", engine.API_KEY, m)
 
 
 def _kill(pid):
@@ -97,7 +113,7 @@ def _events(t, path, body, headers, cancel):
         yield ev
     tm, us = last.get("timings") or {}, last.get("usage") or {}
     cached = tm.get("cache_n", (us.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-    requests.append({"read": tm.get("prompt_n", (us.get("prompt_tokens") or 0) - cached), "cached": cached,
+    requests.append({"model": t.model.get("id", "bench"), "read": tm.get("prompt_n", (us.get("prompt_tokens") or 0) - cached), "cached": cached,
                      "wrote": tm.get("predicted_n", us.get("completion_tokens") or 0), "ttft": round((first or time.time()) - started, 3),
                      "secs": round(time.time() - started, 3), "pp_ms": tm.get("prompt_ms"), "tg_ms": tm.get("predicted_ms"),
                      "drafted": tm.get("draft_n", 0), "accepted": tm.get("draft_n_accepted", 0)})
@@ -149,6 +165,9 @@ final = next((i["text"] for i in reversed(s.display) if i["kind"] == "assistant"
 (out / "metrics.json").write_text(json.dumps({
     "secs": round(secs, 1), "late": bool(late), "error": error[:2000], "steps": len(requests),
     "read": sum(r["read"] or 0 for r in requests), "cached": sum(r["cached"] or 0 for r in requests), "wrote": sum(r["wrote"] or 0 for r in requests),
-    "tool_secs": round(sum(c["secs"] for c in calls), 1), "calls": calls, "requests": requests,
+    "tool_secs": round(sum(c["secs"] for c in calls), 1), "calls": calls, "swaps": len(swaps),
+    "stages": [{"roles": i["roles"], "edits": sum(bool(j.get("undo")) for j in s.display[n:])} for n, i in enumerate(s.display) if i["kind"] == "stage"],
+    "checks": sum(i.get("name") == "checks" for i in s.display),
+    "by": {m: {k: sum(r[k] or 0 for r in requests if r["model"] == m) for k in ("read", "wrote")} for m in {r["model"] for r in requests}}, "requests": requests,
     "notices": [i["text"] for i in s.display if i["kind"] == "notice"]}), encoding="utf-8")
 os._exit(0)
