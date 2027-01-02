@@ -149,7 +149,8 @@ const PAGES = {
       h("Personality", "How the agent talks to you. Its code and its facts stay the same. Open sessions pick it up with your next message."),
       choices("Personality", VOICES, s.personality, v => save({ personality: v }))];
   },
-  models: () => [h("Models"), engineRow(), fastRow(), modelList(), stackList(), addModel()],
+  models: () => S.data.models.filter(m => m.downloaded).length > 1 ? [stackList(), h("Models"), engineRow(), fastRow(), modelList(), addModel()]
+    : [h("Models"), engineRow(), fastRow(), modelList(), addModel(), stackList()],
   instructions() {
     const s = S.data.settings, x = Set_.x, own = field("textarea", s.instructions, "For example: use TypeScript, keep answers short, never touch the config folder", "short");
     const sys = field("textarea", s.system_prompt || x.prompt, "System prompt", "mono"), state = el("span", "saved", s.system_prompt ? "Yours is in use" : "The built-in one is in use");
@@ -331,7 +332,7 @@ function modelForm(m) {
 /* ------------------------------------------------------------- stacks */
 /* a few models that work on a request one after the other. A stack is used in place of a model */
 function stackList() {
-  const d = el("div", "add"), list = el("div", "cards"), chosen = currentStack(), have = S.data.models.filter(m => m.downloaded); d.id = "stackList";
+  const d = el("div", "stacks"), list = el("div", "cards"), chosen = currentStack(), have = S.data.models.filter(m => m.downloaded); d.id = "stackList";
   d.append(h("Stacks", "One model builds, and another checks the result with fresh eyes. Your PC runs them one at a time, so a stack takes longer than a single model."));
   for (const k of S.data.stacks) {
     const on = chosen && chosen.id === k.id, c = el("div", "card" + (on ? " on" : "")), top = el("div", "card-top"), act = el("div", "acts end");
