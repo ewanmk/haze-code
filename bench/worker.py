@@ -9,6 +9,7 @@ benchmark must not depend on it, or find the answers there) and the questions to
 import importlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -120,6 +121,19 @@ def _events(t, path, body, headers, cancel):
 
 
 llm._events = _events
+
+if variant.get("stack") and hasattr(agent.Session, "_stages"):
+    real_stages = agent.Session._stages
+
+    def _stages(self, since):
+        """Keep the project as the builder left it, so that run.py can judge what the other models added."""
+        after, kept = real_stages(self, since), home.parent / "before"
+        shutil.rmtree(kept, ignore_errors=True)              # several prompts: the last one counts
+        if after:
+            shutil.copytree(job["cwd"], kept, symlinks=True)
+            (out / "before-final.txt").write_text(next((i["text"] for i in reversed(self.display) if i["kind"] == "assistant" and i.get("text")), ""), encoding="utf-8")
+        return after
+    agent.Session._stages = _stages
 
 if variant.get("patch"):                                    # quick experiments: code that changes the loaded modules
     exec(compile(Path(variant["patch"]).read_text(encoding="utf-8"), variant["patch"], "exec"),

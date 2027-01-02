@@ -90,10 +90,30 @@ def one(task: dict, n: int, slot: int, a, variant: dict) -> dict:
     if (cwd / ".git").is_dir() or (folder / "project").is_dir():
         d = subprocess.run(["diff", "-ruN", "-x", ".git", "-x", "node_modules", "-x", "__pycache__", str(folder / "project"), str(cwd)], capture_output=True)
         (out / "changes.diff").write_bytes(d.stdout[:300_000])
+    score = judge(task, slot, place, cwd, out, env)
+    before = None
+    if (place / "before").is_dir():                          # a stack: the same project as its builder left it, judged at the same place
+        clear(cwd, slot)
+        (place / "before").rename(cwd)
+        before = judge(task, slot, place, cwd, out, env, "before-")
+    shutil.rmtree(place, ignore_errors=True)
+    shutil.rmtree(keep, ignore_errors=True)
+    shutil.copytree(out, keep, copy_function=shutil.copyfile)
+    calls = m.pop("calls", [])
+    m.pop("requests", None)
+    return {"task": task["id"], "suite": task["suite"], "n": n, "score": round(score, 3), "pass": score >= 0.999, **m,
+            **({} if before is None else {"before": round(before, 3)}),
+            "calls": len(calls), "failed_calls": sum(not c["ok"] for c in calls), "tools": {k: sum(c["name"] == k for c in calls) for k in {c["name"] for c in calls}}}
+
+
+def judge(task, slot, place, cwd, out, env, name="") -> float:
+    """Run the task's hidden checks on a finished project."""
+    folder = TASKS / task["id"]
     # only now do the checks come where the agent's user could read them
     if (folder / "hidden").is_dir():
         shutil.copytree(folder / "hidden", cwd, dirs_exist_ok=True)
     judge = place / "judge"
+    shutil.rmtree(judge, ignore_errors=True)
     judge.mkdir()
     shutil.copy(folder / "check.py", judge)
     if (folder / "project").is_dir() and not task.get("big"):
@@ -101,22 +121,16 @@ def one(task: dict, n: int, slot: int, a, variant: dict) -> dict:
     else:
         (judge / "original").mkdir()
     subprocess.run(["chown", "-R", f"w{slot}:w{slot}", str(cwd), str(judge)])
-    env.update(FINAL=str(out / "final.txt"), TRANSCRIPT=str(out / "transcript.json"), ORIGINAL=str(judge / "original"))
-    with open(out / "check.log", "w") as log:
+    env.update(FINAL=str(out / f"{name}final.txt"), TRANSCRIPT=str(out / "transcript.json"), ORIGINAL=str(judge / "original"))
+    with open(out / f"{name}check.log", "w") as log:
         as_user(slot, [PYTHON, str(judge / "check.py")], cwd, env, task.get("check_limit", 240), log)
     score = 0.0
-    for line in reversed((out / "check.log").read_text(errors="replace").splitlines()):
+    for line in reversed((out / f"{name}check.log").read_text(errors="replace").splitlines()):
         if line.startswith("SCORE "):
             got, _, of = line[6:].partition("/")
             score = float(got) / float(of)
             break
-    shutil.rmtree(place, ignore_errors=True)
-    shutil.rmtree(keep, ignore_errors=True)
-    shutil.copytree(out, keep, copy_function=shutil.copyfile)
-    calls = m.pop("calls", [])
-    m.pop("requests", None)
-    return {"task": task["id"], "suite": task["suite"], "n": n, "score": round(score, 3), "pass": score >= 0.999, **m,
-            "calls": len(calls), "failed_calls": sum(not c["ok"] for c in calls), "tools": {k: sum(c["name"] == k for c in calls) for k in {c["name"] for c in calls}}}
+    return score
 
 
 def main():
