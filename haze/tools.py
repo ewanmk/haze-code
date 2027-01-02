@@ -661,11 +661,20 @@ def _inside(path: str, folder: str) -> bool:
     return Path(path).resolve().is_relative_to(Path(folder).resolve())
 
 
+_HEREDOC = re.compile(r"^([ \t]*[^\n|<>;&]+?)[ \t]*<<-?[ \t]*(['\"]?)(\w+)\2[ \t]*\n(.*?)\n\3[ \t]*$", re.S | re.M)
+
+
+def _heredocs(command: str) -> str:
+    """python - <<'EOF' is what models know from Linux. PowerShell can do the same, only written differently."""
+    return _HEREDOC.sub(lambda m: m[0] if "\n'@" in "\n" + m[4] else f"@'\n{m[4]}\n'@ | {m[1].strip()}", command)
+
+
 def shell(ctx, command, timeout=120, background=False, bash=False):
     timeout = max(1, min(int(timeout or 120), 600))
     if bash and not BASH:
         raise ToolError("There is no bash on this PC. Use PowerShell.")
     cwd = ctx.cwd.replace("'", "''")
+    command = command if bash else _heredocs(command)
     # In a function, so that an error message names "shell" instead of quoting this whole script. The command starts on line 2.
     script = (f"function shell {{\n{command}\n;$__ok=$?}}\n"
               "$ProgressPreference='SilentlyContinue';$__ok=$true;"
@@ -690,7 +699,8 @@ def shell(ctx, command, timeout=120, background=False, bash=False):
             f = config.CACHE / f"cmd-{hashlib.sha256(script.encode()).hexdigest()[:12]}.sh"
             f.write_text(script, encoding="utf-8", newline="\n")
             args = [BASH, str(f)]
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", **ctx.env}       # Python would print in the old Windows code page, and fail at an emoji
+    # Python would print in the old Windows code page and fail at an emoji, and hold its output back: late, out of order with errors, lost at a timeout
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", **ctx.env}
     if background:
         jid = uuid.uuid4().hex[:4]
         log = config.LOGS / f"bg-{jid}.log"
