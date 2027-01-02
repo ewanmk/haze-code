@@ -60,6 +60,10 @@ def slot_count(m: dict) -> int:
     return int(m.get("slots", 2 if m.get("kind") == "moe" else 1))
 
 
+def is_qwen4(m: dict) -> bool:
+    return "qwen4" in Path(m.get("path") or "").name.lower()
+
+
 def _pid_alive(pid: int) -> bool:
     if os.name != "nt":
         try:
@@ -132,7 +136,10 @@ class Server:
         a = [str(SERVER_EXE), "-m", m["path"], "--host", "127.0.0.1", "--port", str(self.port),
              "--jinja", "-c", str(ctx), "-np", str(slots), "-t", str(cores),
              "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-             "--reasoning-format", "deepseek", "--no-reasoning-preserve", "--api-key", API_KEY]
+             "--reasoning-format", "deepseek", "--api-key", API_KEY]
+        # Qwen's own template (Apache 2.0). The one inside some Qwen4 files is a cut-down copy: it lost line breaks the model
+        # was trained with, can't turn thinking off, and leaves out what the model thought before.
+        a += ["--chat-template-file", str(config.DATA / "qwen4.jinja")] if is_qwen4(m) else ["--no-reasoning-preserve"]
         if slots > 1:
             a += ["--kv-unified"]
         if eye:

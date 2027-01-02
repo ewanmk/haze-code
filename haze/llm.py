@@ -123,11 +123,23 @@ def _error_text(raw: bytes) -> str:
         return text
 
 
+THOUGHT_END = 500             # characters kept of a thought: the end is where it decides
+# Qwen4 learned levels of thinking, which work better than cutting its thoughts off early. Over 850 runs of the benchmark "low" solved
+# as much as "high" and was a fifth faster. The numbers only leave room for the answer.
+QWEN4_EFFORT = {"low": ("low", 800), "medium": ("low", 6000), "high": ("high", 8000), "max": ("xhigh", 14000)}
+
+
 def stream_chat(t: Target, messages: list, tools: list | None = None, **options):
     """Yields ('reasoning'|'content'|'status', text), then ('done', {message, reasoning, usage, timings, finish}).
 
     options: params, cancel, slot, think, max_tokens, think_limit, effort.
+
+    A local model's message keeps the end of what it thought (reasoning_content). Without that, it forgets between two steps what
+    it had decided, and solves a tenth fewer tasks of the benchmark. Whole thoughts were no better and fill the context. At low effort
+    nothing is kept: the model then also thinks less, which makes it a third faster. Online services don't take it.
     """
+    if t.style != "local":
+        messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
     if t.style == "claude":
         from . import claude
         talk = claude.chat
@@ -151,8 +163,10 @@ def _openai(t, messages, tools, *, params=None, cancel=None, slot=0, think=True,
         body["stream_options"] = {"include_usage": True}
     if t.style == "local":
         body.update(max_tokens=max_tokens, cache_prompt=True, id_slot=slot, chat_template_kwargs={"enable_thinking": bool(think)})
+        if think and effort in QWEN4_EFFORT and engine.is_qwen4(t.model):
+            body["chat_template_kwargs"]["reasoning_effort"], think_limit = QWEN4_EFFORT[effort]
         if think and think_limit:
-            body["thinking_budget_tokens"] = think_limit
+            body["thinking_budget_tokens"] = min(think_limit, max_tokens * 3 // 4)           # the answer needs room too
         body.update(params or {})
     else:
         body["model"] = t.model["remote"]                # no length limit: each provider knows its models' own
@@ -199,6 +213,9 @@ def _openai(t, messages, tools, *, params=None, cancel=None, slot=0, think=True,
     msg = {"role": "assistant", "content": text}
     if tool_calls:
         msg["tool_calls"] = tool_calls
+    thought = "".join(reasoning).strip()
+    if t.style == "local" and thought and effort != "low":
+        msg["reasoning_content"] = thought if len(thought) <= THOUGHT_END + 20 else "[...] " + thought[-THOUGHT_END:]
     yield "done", {"message": msg, "reasoning": "".join(reasoning), "usage": usage, "finish": finish,
                    "timings": timings or _timed(usage.get("completion_tokens"), first or started)}
 

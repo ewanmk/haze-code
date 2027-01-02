@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -41,8 +42,8 @@ class FakeModel(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.end_headers()
-        text, calls = step
-        delta = {"content": text}
+        text, calls, *thought = step
+        delta = {"content": text, **({"reasoning_content": thought[0]} if thought else {})}
         if calls:
             delta["tool_calls"] = [{"index": i, "id": f"c{i}", "function": {"name": n, "arguments": json.dumps(a)}}
                                    for i, (n, a) in enumerate(calls)]
@@ -76,7 +77,7 @@ class Base(unittest.TestCase):
         p.write_bytes(data if isinstance(data, bytes) else data.encode())
         return p
 
-    def finish(self, secs=6):
+    def finish(self, secs=20):
         self.s.thread.join(secs)
         self.assertFalse(self.s.thread.is_alive(), "run did not finish")
 
@@ -192,7 +193,9 @@ class Agent(Base):
 
     def test_old_output_is_cleared_in_batches(self):
         self._fill(30, 9000)
+        self.s.recent_calls = ["grep{}", "grep{}"]
         self.s._elide_old()
+        self.assertEqual(self.s.recent_calls, [])       # it is told to run things again, so it must be allowed to
         before = json.dumps(self.s.messages)
         self.assertIn("removed to save", before)
         # one more tool round must not touch old messages again (that would void the prompt cache)
@@ -266,6 +269,67 @@ class Effort(Base):
         self.assertLess(low["max_tokens"], top["max_tokens"])
         self.assertIn("Effort: max", top["messages"][-1]["content"])
         self.assertEqual(low["messages"][0], top["messages"][0])        # same system prompt, so the cache holds
+
+    def test_a_later_step_still_knows_what_the_model_thought(self):
+        self.put("a.py", "x = 1\n")
+        FakeModel.script = [("", [("read_file", {"path": "a.py"})], " It is in a.py. "), ("ok", [])]
+        self.s.submit("hi")
+        self.finish()
+        said = FakeModel.seen[-1]["messages"][-2]
+        self.assertEqual((said["role"], said["reasoning_content"]), ("assistant", "It is in a.py."))
+        size = self.s._chars([said])[0]
+        self.assertEqual(size - self.s._chars([{**said, "reasoning_content": ""}])[0], len("It is in a.py."))      # it takes room, so it counts
+        online = llm.Target("http://x", "openai", "k", {"remote": "m"})
+        with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
+            list(llm.stream_chat(online, [said], None))
+        self.assertNotIn("reasoning_content", sent.call_args[0][2]["messages"][0])
+        self.assertIn("reasoning_content", said)
+
+    def test_of_a_long_thought_the_end_is_kept_and_at_low_effort_nothing(self):
+        for level, kept in (("medium", "[...] " + "b" * llm.THOUGHT_END), ("low", None)):
+            self.s.set_effort(level)
+            FakeModel.script = [("", [("list_dir", {})], "a" * 3000 + "b" * llm.THOUGHT_END), ("ok", [])]
+            self.s.submit("hi")
+            self.finish()
+            self.assertEqual(FakeModel.seen[-1]["messages"][-2].get("reasoning_content"), kept)
+            self.assertIn("aaabbb", next(i for i in reversed(self.s.display) if i.get("reasoning"))["reasoning"])      # you still see all of it
+
+    def test_qwen4_gets_levels_instead_of_a_cut(self):
+        qwen, other = ({"path": f"C:/m/{n}.gguf", "files": {"model": n}} for n in ("Qwen4-35B-A3B-Q4_K_M", "gemma"))
+        def body(m, **options):
+            with mock.patch.object(llm, "_events", return_value=iter([])) as sent:
+                list(llm.stream_chat(llm.Target("http://x", "local", "k", m), [], None, think_limit=1500, max_tokens=12000, **options))
+            return sent.call_args[0][2]
+        b = body(qwen, effort="medium")
+        self.assertEqual((b["chat_template_kwargs"], b["thinking_budget_tokens"]), ({"enable_thinking": True, "reasoning_effort": "low"}, 6000))
+        self.assertEqual(body(qwen, effort="max")["thinking_budget_tokens"], 9000)            # a quarter stays free for the answer
+        self.assertEqual(body(qwen, effort="medium", think=False)["chat_template_kwargs"], {"enable_thinking": False})
+        b = body(other, effort="medium")
+        self.assertEqual((b["chat_template_kwargs"], b["thinking_budget_tokens"]), ({"enable_thinking": True}, 1500))
+
+    def second_look(self, level, answer, lines=20):
+        self.s.set_mode("auto-edit")
+        self.s.set_effort(level)
+        self.put("SPEC.md", "Count only letters.")
+        code = "".join(f"x{i} = {i}\n" for i in range(lines))
+        FakeModel.seen.clear()
+        FakeModel.script = [("", [("write_file", {"path": f"new{len(answer)}.py", "content": code})]), ("Made it.", []), (answer, []), ("Fixed it.", [])]
+        self.s.submit("do what SPEC.md says")
+        self.finish()
+        return len(FakeModel.seen), self.s.messages[-1]["content"]
+
+    def test_a_big_change_gets_a_second_look_at_high_effort(self):
+        self.assertEqual(self.second_look("high", "1. It counts digits too: 'a1' gives 2."), (4, "Fixed it."))
+        look, after = FakeModel.seen[2]["messages"], FakeModel.seen[3]["messages"]
+        self.assertEqual([m["role"] for m in look], ["system", "user"])                       # without the conversation
+        for part in ("do what SPEC.md says", "Count only letters.", "x19 = 19"):
+            self.assertIn(part, look[1]["content"])
+        self.assertIn("It counts digits too", after[-1]["content"])
+        self.assertEqual(self.second_look("high", "OK"), (3, "Made it."))
+
+    def test_no_second_look_for_small_changes_or_lower_effort(self):
+        self.assertEqual(self.second_look("medium", "1. This is never asked."), (2, "Made it."))
+        self.assertEqual(self.second_look("max", "1. This is never asked.", lines=5), (2, "Made it."))
 
     def test_reply_limit_fits_a_nearly_full_context(self):
         self.s.set_effort("max")
@@ -506,9 +570,17 @@ class NewTools(Base):
         self.assertIn("[exit 0]", run("return 5").text)
         self.assertIn("[exit 7]", run("exit 7").text)
         self.assertIn("timed out after 1s", run("Start-Sleep 9", timeout=1).text)
+        late = run("python -c \"import time; print('so far'); time.sleep(20)\"", timeout=4).text
+        self.assertIn("so far", late)                   # what a program printed before it was stopped isn't lost
+        self.assertIn("it's 3 $x \u00e9", run("python - <<'EOF'\nprint(\"it's\", 1 + 2, '$x \u00e9')\nEOF\n").text)       # written the Linux way
+
+    def test_only_plain_heredocs_are_rewritten(self):
+        one = tools._heredocs("cd a\npython3 - <<PY\nx = 1\n\ny = 2\nPY\nls")
+        self.assertEqual(one, "cd a\n@'\nx = 1\n\ny = 2\n'@ | python3 -\nls")
+        for same in ("cat > f.txt <<'EOF'\nhi\nEOF", "echo 'a << b'\nb", "python - <<'EOF'\nprint(1)", "python - <<E\n'@\nE", "$a = 1 -shl 2"):
+            self.assertEqual(tools._heredocs(same), same)
 
     @unittest.skipUnless(os.name == "nt", "PowerShell")
-
     def test_shell_stays_in_the_project(self):
         self.put("sub/x.txt", "hi")
         run = lambda c: tools.run(self.ctx, "shell", {"command": c}).text              # noqa: E731

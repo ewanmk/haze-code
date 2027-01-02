@@ -23,7 +23,7 @@ variant = {**job.get("variant", {})}
 # --- a Haze Code home of its own -------------------------------------------------
 os.environ["HAZE_HOME"], os.environ["HAZE_PORT"] = str(home), str(21000 + job["slot"] * 10)
 (home / "cache").mkdir(parents=True, exist_ok=True)
-weights = home / "weights.gguf"
+weights = home / "Qwen4-35B-A3B.gguf"
 weights.touch()
 model = {"id": "bench", "name": "Qwen4 35B-A3B", "files": {"model": str(weights)}, "kind": "moe", "size_gb": 35.5, "ctx": 65536,
          "vision": False, "thinking": True, "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
