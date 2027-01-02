@@ -4,7 +4,7 @@ A stack is picked like a model. The builder does the work and talks to the user.
 the change calls for look at the result, each with fresh eyes. Kept in HAZE_HOME/stacks.json.
 
 Three rules keep the parts from working against each other:
-  1. Only one model fits on the graphics card, and changing it takes half a minute. So roles with the same model work as one stage.
+  1. Only one model fits on the graphics card, and changing it takes 10 to 60 seconds. So roles with the same model work as one stage.
   2. Every stage gets the user's own words and the real files. A summary by another model loses the details that matter.
   3. A stage proves a mistake by running the code before it changes anything. An opinion alone is no reason to touch working code.
 """

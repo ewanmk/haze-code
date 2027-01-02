@@ -44,7 +44,7 @@ REVIEW_AT = ("high", "max")   # effort levels where a local model's finished cha
 CHECK_TRIES = 2               # how often the automatic checks send the model back to work
 STAGE_LINES = 3               # smaller changes don't go to the other models of a stack
 STAGE_STEPS = 40
-PATIENCE = 14                 # steps without an edit after which the builder of a stack counts as stuck. 5 of 7 such runs failed
+PATIENCE = 14                 # steps without an edit after which the builder of a stack counts as stuck
 REVIEW_LINES, REVIEW_STEPS = 12, 20      # smaller changes don't need it; steps for putting right what it found
 SAVED = ("model_id", "mode", "think", "effort", "title", "created", "updated", "messages", "display", "todo",
          "pending_notes", "system", "calib", "personality", "plan", "before_plan")

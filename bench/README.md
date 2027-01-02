@@ -23,6 +23,25 @@ and a fresh copy of its project, without internet.
     python run.py --name idea --haze /root/haze --port 8080 --slots 8 --split train,val --variant idea.json
     python report.py base idea                                                  # differences with 90% intervals
 
+## Results for stacks
+
+Qwen4 35B-A3B builds, Muse Glimmer 1.5 30B (2.5-bit) checks. Both on Basalt at medium effort, one run of each of the 41 held-out tasks. Time is
+what the tokens of a typical task take on a PC with an RTX 5070, with half a minute for changing models there and back.
+
+| | Solved | Difference | Time |
+|---|---|---|---|
+| Qwen4 alone | 59% | | 0.7 min |
+| Glimmer alone (40 tasks) | 60% | -12 to +12 points | 2.4 min |
+| the stack | 71% | +2 to +22 points | 3.1 min |
+
+On all tasks, scoring each project just before and just after the checker:
+
+- It looked at 106 finished builds. 68 were right before and 80 after, and it broke none.
+- When the builder went 14 steps without an edit, the checker took over. 10 of those 19 tasks were solved in the end.
+- Letting Glimmer plan every request first: no clear gain (25 runs, -12 to +17 points), for three times the work. So planning stays a mode
+  you choose.
+- The checks that need no model (syntax, undefined names, missing files) never found anything in these runs. They cost nothing, so they stay.
+
 ## Results for 1.8.0
 
 Qwen4 35B-A3B on the 41 held-out tasks, two to five runs of each. The ranges are 90% intervals for the difference on the same tasks. Work is
