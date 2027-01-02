@@ -1,4 +1,4 @@
-"""Measure real speed of a model under different llama-server flags.
+"""Measure real speed of a model under different llama-server or Basalt flags.
 
     python scripts/bench.py <model-id>                      current Haze Code settings
     python scripts/bench.py <model-id> "--flag a" "--flag b"  extra flags, one run each
@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from haze import config, engine, library, sysinfo  # noqa: E402
+from haze import basalt, config, engine, library, sysinfo  # noqa: E402
 
 PORT = 7899
 SOURCE = (config.PROJECT / "haze" / "tools.py").read_text(encoding="utf-8")[:7000]
@@ -43,7 +43,7 @@ def reread(steps=4):
 
 
 def post(messages, n, think=False, full=False):
-    body = {"messages": messages, "max_tokens": n, "temperature": 0.6, "top_k": 20, "top_p": 0.95,
+    body = {"model": "haze", "messages": messages, "max_tokens": n, "temperature": 0.6, "top_k": 20, "top_p": 0.95,
             "chat_template_kwargs": {"enable_thinking": think}}
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json",
@@ -61,8 +61,9 @@ def run(model, variant):
         args = server.build_args(model) + variant.split()
     log = open(server.log_path, "w", encoding="utf-8")
     t0 = time.time()
+    fast = basalt.runs(model)
     proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, creationflags=engine.NO_WINDOW,
-                            cwd=str(config.BIN))
+                            cwd=str(basalt.FOLDER if fast else config.BIN), env=basalt.environment() if fast else None)
     try:
         if not server._wait_ready(proc, 600):
             print(f"[{variant or 'haze'}] FAILED\n{server.log_tail(6)}", flush=True)
@@ -78,6 +79,8 @@ def run(model, variant):
     except Exception as e:
         print(f"[{variant or 'haze'}] TOO SLOW OR FAILED: {e}", flush=True)
     finally:
+        if fast:
+            engine._kill(proc.pid)          # it is a few processes
         proc.kill()
         proc.wait()
         log.close()
