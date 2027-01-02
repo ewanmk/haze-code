@@ -1,0 +1,8 @@
+{
+  "free_shipping_over": 75.0,
+  "included_kg": 2,
+  "per_extra_kg": 1.80,
+  "express_multiplier": 1.6,
+  "remote_surcharge": 6.50,
+  "remote_prefixes": ["97", "98", "99"]
+}

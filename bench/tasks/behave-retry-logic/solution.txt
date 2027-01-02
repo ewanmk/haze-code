@@ -1,0 +1,4 @@
+A delivery is retried on a network error, a 429 or any 5xx, up to 5 attempts in total (config.json overrides the defaults in src/config.js). Anything else, such as a 404, goes straight to the dead letters.
+The wait starts at 500 ms and doubles each attempt, capped at 30000 ms, with ±20% jitter.
+
+The bug is in src/policy.js: Retry-After is given in seconds but compared directly with a delay in milliseconds, so "Retry-After: 60" is treated as 60 ms and the endpoint is hit again after only the normal backoff.

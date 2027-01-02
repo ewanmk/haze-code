@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pantry - weeknight recipes</title>
+<style>
+  :root { --bg: #fbf7f0; --ink: #26211c; --card: #fff; --accent: #b4532a; }
+  :root[data-theme="dark"] { --bg: #1d1a17; --ink: #efe8dd; --card: #2a2622; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; }
+  #recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; }
+  article { background: var(--card); border-radius: 10px; padding: 1rem; }
+  .tag { font-size: .8rem; color: var(--accent); margin-right: .5rem; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pantry</h1>
+  <button id="theme" type="button">Toggle theme</button>
+</header>
+<main>
+  <div id="recipes"></div>
+</main>
+<script>
+const RECIPES = [
+  { id: 'dal', title: 'Red lentil dal', minutes: 30, tags: ['vegan', 'cheap'], ingredients: ['red lentils', 'onion', 'garlic', 'cumin', 'coconut milk'] },
+  { id: 'aglio', title: 'Spaghetti aglio e olio', minutes: 15, tags: ['vegan', 'quick', 'cheap'], ingredients: ['spaghetti', 'garlic', 'olive oil', 'chili flakes'] },
+  { id: 'shak', title: 'Shakshuka', minutes: 30, tags: ['vegetarian', 'cheap'], ingredients: ['eggs', 'tomatoes', 'pepper', 'onion', 'cumin'] },
+  { id: 'friedrice', title: 'Egg fried rice', minutes: 15, tags: ['vegetarian', 'quick'], ingredients: ['rice', 'eggs', 'peas', 'soy sauce', 'spring onion'] },
+  { id: 'chili', title: 'Bean chili', minutes: 60, tags: ['vegan', 'batch'], ingredients: ['kidney beans', 'tomatoes', 'onion', 'cumin', 'chili flakes'] },
+  { id: 'roast', title: 'Lemon roast chicken', minutes: 90, tags: ['batch'], ingredients: ['chicken', 'lemon', 'garlic', 'thyme'] },
+  { id: 'greek', title: 'Greek salad', minutes: 10, tags: ['vegetarian', 'quick'], ingredients: ['cucumber', 'tomatoes', 'feta', 'olives', 'olive oil'] },
+  { id: 'soup', title: 'Leek and potato soup', minutes: 45, tags: ['vegetarian', 'batch', 'cheap'], ingredients: ['leeks', 'potatoes', 'butter', 'stock'] },
+];
+
+const store = {
+  get(key, fallback) {
+    try { return JSON.parse(localStorage.getItem('pantry.' + key)) ?? fallback; } catch { return fallback; }
+  },
+  set(key, value) { localStorage.setItem('pantry.' + key, JSON.stringify(value)); },
+};
+
+const open = new Set();
+
+function esc(text) {
+  return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function card(recipe) {
+  const shown = open.has(recipe.id);
+  return `<article data-id="${recipe.id}">
+    <h2>${esc(recipe.title)}</h2>
+    <p>${recipe.minutes} min</p>
+    <p>${recipe.tags.map((t) => `<span class="tag">${t}</span>`).join('')}</p>
+    <button type="button" data-toggle>${shown ? 'Hide' : 'Show'} ingredients</button>
+    <ul ${shown ? '' : 'hidden'}>${recipe.ingredients.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+  </article>`;
+}
+
+function render() {
+  const sorted = [...RECIPES].sort((a, b) => a.title.localeCompare(b.title));
+  document.getElementById('recipes').innerHTML = sorted.map(card).join('');
+}
+
+document.getElementById('recipes').addEventListener('click', (event) => {
+  if (!event.target.matches('[data-toggle]')) return;
+  const id = event.target.closest('article').dataset.id;
+  open.has(id) ? open.delete(id) : open.add(id);
+  render();
+});
+
+document.getElementById('theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  store.set('theme', next);
+});
+
+document.documentElement.dataset.theme = store.get('theme', 'light');
+render();
+</script>
+</body>
+</html>

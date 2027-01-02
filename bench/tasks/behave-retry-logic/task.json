@@ -1,0 +1,5 @@
+{
+ "id": "behave-retry-logic",
+ "suite": "behave",
+ "prompt": "question about this relay: how does it decide whether to retry a delivery and how long to wait? include the real numbers. and is there a situation where it does the wrong thing? just answer, no code changes"
+}

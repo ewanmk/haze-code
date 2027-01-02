@@ -1,0 +1,8 @@
+Shipping is worked out in shop/shipping.py with the values from config/shop.json (they override the defaults in settings.py).
+- Standard orders of $75 or more ship free; express never does.
+- Otherwise you pay the zone price (local 4.90, national 7.40, international 18.00), which includes the first 2 kg.
+- The weight is rounded up to the next whole kilo and each extra kg costs $1.80.
+- Express multiplies that by 1.6.
+- Remote postcodes (97, 98, 99) add $6.50, even on free shipping.
+
+Where it goes wrong: checkout.py passes the subtotal before the discount to shipping.cost. An $80 order with SAVE20 is really $64 but still ships free, although the README says the threshold applies after discounts.

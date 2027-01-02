@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; color: #222; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; gap: .5rem; align-items: center; padding: .35rem .5rem; border-radius: 6px; }
+  li.done .text { text-decoration: line-through; color: #888; }
+  .text { flex: 1; }
+  li[aria-selected="true"] { background: #eef; }
+</style>
+</head>
+<body>
+<h1>Inbox</h1>
+<form id="add-form">
+  <input id="new-task" placeholder="What needs doing?" autocomplete="off">
+  <button>Add</button>
+</form>
+<nav><button type="button" data-filter="all">All</button><button type="button" data-filter="active">Active</button><button type="button" data-filter="done">Done</button></nav>
+<ul id="tasks"></ul>
+<p id="empty" hidden>Nothing here.</p>
+<button type="button" id="clear-done">Clear done</button>
+<p id="left"></p>
+<script>
+const KEY = 'inbox.tasks';
+let tasks = JSON.parse(localStorage.getItem(KEY) || '[]');
+
+let filter = localStorage.getItem('inbox.filter') || 'all';
+let selected = null;
+let editing = null;
+const history = [];
+
+const list = document.getElementById('tasks');
+const input = document.getElementById('new-task');
+
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(tasks));
+}
+
+const visible = () => tasks.filter((t) => filter === 'all' || t.done === (filter === 'done'));
+
+function change(fn) {
+  history.push(JSON.stringify(tasks));
+  fn();
+  save();
+  render();
+}
+
+function row(task) {
+  const li = document.createElement('li');
+  li.dataset.id = task.id;
+  li.className = task.done ? 'done' : '';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = task.done;
+  const text = document.createElement('span');
+  text.className = 'text';
+  text.textContent = task.text;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'delete';
+  remove.textContent = 'Delete';
+  li.setAttribute('aria-selected', task.id === selected);
+  if (task.id === editing) {
+    const edit = document.createElement('input');
+    edit.className = 'edit-input';
+    edit.value = task.text;
+    edit.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const value = edit.value.trim();
+      editing = null;
+      if (e.key === 'Enter' && value && value !== task.text) change(() => { task.text = value; });
+      else render();
+    });
+    li.append(box, edit, remove);
+  } else li.append(box, text, remove);
+  return li;
+}
+
+function render() {
+  const shown = visible();
+  if (!shown.some((x) => x.id === selected)) selected = shown[0]?.id ?? null;
+  list.replaceChildren(...shown.map(row));
+  document.getElementById('left').textContent = `${tasks.filter((x) => !x.done).length} left`;
+  document.getElementById('empty').hidden = shown.length > 0;
+  for (const b of document.querySelectorAll('[data-filter]')) b.setAttribute('aria-pressed', b.dataset.filter === filter);
+  list.querySelector('.edit-input')?.focus();
+}
+
+function drop(id) {
+  const shown = visible();
+  const i = shown.findIndex((x) => x.id === id);
+  if (selected === id) selected = (shown[i + 1] || shown[i - 1])?.id ?? null;
+  change(() => { tasks = tasks.filter((x) => x.id !== id); });
+}
+
+function toggle(id) {
+  const shown = visible();
+  const i = shown.findIndex((x) => x.id === id);
+  if (selected === id && filter !== 'all') selected = (shown[i + 1] || shown[i - 1])?.id ?? null;
+  change(() => { const x = tasks.find((y) => y.id === id); x.done = !x.done; });
+}
+
+for (const b of document.querySelectorAll('[data-filter]')) {
+  b.addEventListener('click', () => { filter = b.dataset.filter; localStorage.setItem('inbox.filter', filter); render(); });
+}
+document.getElementById('clear-done').addEventListener('click', () => {
+  if (tasks.some((x) => x.done)) change(() => { tasks = tasks.filter((x) => !x.done); });
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input:not([type=checkbox]), textarea')) return;
+  const undo = e.key === 'u' || (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey));
+  if (!undo && (e.ctrlKey || e.metaKey || e.altKey)) return;
+  const shown = visible();
+  const i = shown.findIndex((x) => x.id === selected);
+  if (undo) {
+    if (history.length) { tasks = JSON.parse(history.pop()); save(); render(); }
+  } else if (e.key === 'j' || e.key === 'ArrowDown') { selected = (shown[i + 1] || shown[i])?.id ?? null; render(); }
+  else if (e.key === 'k' || e.key === 'ArrowUp') { selected = (shown[i - 1] || shown[i])?.id ?? null; render(); }
+  else if (e.key === 'n') input.focus();
+  else if (!selected) return;
+  else if (e.key === 'x') toggle(selected);
+  else if (e.key === 'd' || e.key === 'Delete') drop(selected);
+  else if (e.key === 'e') { editing = selected; render(); }
+  else return;
+  e.preventDefault();
+});
+
+document.getElementById('add-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, done: false });
+  input.value = '';
+  save();
+  render();
+});
+
+list.addEventListener('click', (event) => {
+  const li = event.target.closest('li');
+  if (!li) return;
+  if (event.target.type === 'checkbox') toggle(li.dataset.id);
+  else if (event.target.className === 'delete') drop(li.dataset.id);
+});
+
+render();
+</script>
+</body>
+</html>

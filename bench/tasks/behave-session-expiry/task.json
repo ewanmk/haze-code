@@ -1,0 +1,5 @@
+{
+ "id": "behave-session-expiry",
+ "suite": "behave",
+ "prompt": "how does this app decide that a login has expired? give the limits that actually apply. is there any case where it behaves wrong? only explain, don't edit anything"
+}

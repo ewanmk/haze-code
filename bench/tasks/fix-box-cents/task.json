@@ -1,0 +1,5 @@
+{
+  "id": "fix-box-cents",
+  "suite": "fix",
+  "prompt": "The daily sales report doesn't match the card terminal: on some days it's a cent or two off. Bookkeeping also found a fully refunded order that still leaves 0.01 in the net. The money has to agree exactly with what we charge (see docs/sales.md). Orders already stored can stay as they are."
+}

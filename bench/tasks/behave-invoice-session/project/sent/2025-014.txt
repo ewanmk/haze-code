@@ -1,0 +1,4 @@
+INVOICE 2025-014
+Client: Acme Ltd
+Date: 2025-11-02
+Total: 640.00 EUR

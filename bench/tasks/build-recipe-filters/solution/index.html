@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pantry - weeknight recipes</title>
+<style>
+  :root { --bg: #fbf7f0; --ink: #26211c; --card: #fff; --accent: #b4532a; }
+  :root[data-theme="dark"] { --bg: #1d1a17; --ink: #efe8dd; --card: #2a2622; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; }
+  #recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; }
+  article { background: var(--card); border-radius: 10px; padding: 1rem; }
+  .tag { font-size: .8rem; color: var(--accent); margin-right: .5rem; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pantry</h1>
+  <button id="theme" type="button">Toggle theme</button>
+</header>
+<main>
+  <input id="search" type="search" placeholder="Search recipes or ingredients">
+  <div id="tags"></div>
+  <select id="max-time"><option value="">Any time</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select>
+  <label><input id="favs-only" type="checkbox"> Favourites only</label>
+  <p id="count"></p>
+  <div id="no-results" hidden>Nothing matches. <button id="clear-filters" type="button">Clear filters</button></div>
+  <div id="recipes"></div>
+</main>
+<script>
+const RECIPES = [
+  { id: 'dal', title: 'Red lentil dal', minutes: 30, tags: ['vegan', 'cheap'], ingredients: ['red lentils', 'onion', 'garlic', 'cumin', 'coconut milk'] },
+  { id: 'aglio', title: 'Spaghetti aglio e olio', minutes: 15, tags: ['vegan', 'quick', 'cheap'], ingredients: ['spaghetti', 'garlic', 'olive oil', 'chili flakes'] },
+  { id: 'shak', title: 'Shakshuka', minutes: 30, tags: ['vegetarian', 'cheap'], ingredients: ['eggs', 'tomatoes', 'pepper', 'onion', 'cumin'] },
+  { id: 'friedrice', title: 'Egg fried rice', minutes: 15, tags: ['vegetarian', 'quick'], ingredients: ['rice', 'eggs', 'peas', 'soy sauce', 'spring onion'] },
+  { id: 'chili', title: 'Bean chili', minutes: 60, tags: ['vegan', 'batch'], ingredients: ['kidney beans', 'tomatoes', 'onion', 'cumin', 'chili flakes'] },
+  { id: 'roast', title: 'Lemon roast chicken', minutes: 90, tags: ['batch'], ingredients: ['chicken', 'lemon', 'garlic', 'thyme'] },
+  { id: 'greek', title: 'Greek salad', minutes: 10, tags: ['vegetarian', 'quick'], ingredients: ['cucumber', 'tomatoes', 'feta', 'olives', 'olive oil'] },
+  { id: 'soup', title: 'Leek and potato soup', minutes: 45, tags: ['vegetarian', 'batch', 'cheap'], ingredients: ['leeks', 'potatoes', 'butter', 'stock'] },
+];
+
+const store = {
+  get(key, fallback) {
+    try { return JSON.parse(localStorage.getItem('pantry.' + key)) ?? fallback; } catch { return fallback; }
+  },
+  set(key, value) { localStorage.setItem('pantry.' + key, JSON.stringify(value)); },
+};
+
+const open = new Set();
+const NONE = { q: '', tags: [], max: '', favs: false };
+const favs = new Set(store.get('favs', []));
+let filters = { ...NONE, ...store.get('filters', {}) };
+const $ = (id) => document.getElementById(id);
+
+function esc(text) {
+  return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function card(recipe) {
+  const shown = open.has(recipe.id);
+  return `<article data-id="${recipe.id}">
+    <h2>${esc(recipe.title)}</h2>
+    <p>${recipe.minutes} min</p>
+    <p>${recipe.tags.map((t) => `<span class="tag">${t}</span>`).join('')}</p>
+    <button type="button" data-fav aria-pressed="${favs.has(recipe.id)}">Favourite</button>
+    <button type="button" data-toggle>${shown ? 'Hide' : 'Show'} ingredients</button>
+    <ul ${shown ? '' : 'hidden'}>${recipe.ingredients.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+  </article>`;
+}
+
+function matches(r) {
+  const q = filters.q.trim().toLowerCase();
+  return (!q || [r.title, ...r.ingredients].some((s) => s.toLowerCase().includes(q)))
+    && filters.tags.every((tag) => r.tags.includes(tag))
+    && (!filters.max || r.minutes <= Number(filters.max))
+    && (!filters.favs || favs.has(r.id));
+}
+
+function render() {
+  const shown = RECIPES.filter(matches).sort((a, b) => favs.has(b.id) - favs.has(a.id) || a.title.localeCompare(b.title));
+  $('recipes').innerHTML = shown.map(card).join('');
+  $('count').textContent = `Showing ${shown.length} of ${RECIPES.length}`;
+  $('no-results').hidden = shown.length > 0;
+  $('search').value = filters.q;
+  $('max-time').value = filters.max;
+  $('favs-only').checked = filters.favs;
+  const tags = [...new Set(RECIPES.flatMap((r) => r.tags))].sort();
+  $('tags').innerHTML = tags.map((tag) => `<button type="button" data-tag="${tag}" aria-pressed="${filters.tags.includes(tag)}">${tag}</button>`).join('');
+}
+
+function change(patch) {
+  filters = { ...filters, ...patch };
+  store.set('filters', filters);
+  render();
+}
+
+$('search').addEventListener('input', (e) => change({ q: e.target.value }));
+$('max-time').addEventListener('change', (e) => change({ max: e.target.value }));
+$('favs-only').addEventListener('change', (e) => change({ favs: e.target.checked }));
+$('clear-filters').addEventListener('click', () => change({ ...NONE }));
+$('tags').addEventListener('click', (e) => {
+  const tag = e.target.dataset.tag;
+  if (!tag) return;
+  change({ tags: filters.tags.includes(tag) ? filters.tags.filter((t) => t !== tag) : [...filters.tags, tag] });
+});
+document.addEventListener('keydown', (e) => {
+  const typing = e.target.matches('input:not([type=checkbox]), textarea, select');
+  if (e.key === '/' && !typing) { e.preventDefault(); $('search').focus(); }
+  if (e.key === 'Escape' && e.target === $('search')) change({ q: '' });
+});
+
+document.getElementById('recipes').addEventListener('click', (event) => {
+  if (event.target.matches('[data-fav]')) {
+    const key = event.target.closest('article').dataset.id;
+    favs.has(key) ? favs.delete(key) : favs.add(key);
+    store.set('favs', [...favs]);
+    render();
+    return;
+  }
+  if (!event.target.matches('[data-toggle]')) return;
+  const id = event.target.closest('article').dataset.id;
+  open.has(id) ? open.delete(id) : open.add(id);
+  render();
+});
+
+document.getElementById('theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  store.set('theme', next);
+});
+
+document.documentElement.dataset.theme = store.get('theme', 'light');
+render();
+</script>
+</body>
+</html>

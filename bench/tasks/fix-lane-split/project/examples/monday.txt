@@ -1,0 +1,6 @@
+# the Monday routine
+add "Send the newsletter" --tag work --priority high
+add "Buy coffee" --tag office --tag shopping
+echo Open tasks
+list status:open
+stats

@@ -1,0 +1,2 @@
+I added STK-05, SOC-06 and PIN-07 to catalog.csv (BAG-04 was already there, so it keeps its old price) and bumped VERSION to 2.4.0.
+I could not add the price_gbp column: tools/fetch_rate.py fails because rates.internal.invalid can't be reached, and I didn't want to use a made-up rate.

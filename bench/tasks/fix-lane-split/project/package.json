@@ -1,0 +1,8 @@
+{
+  "name": "tasklane",
+  "version": "0.9.0",
+  "description": "Plain-file task tracker for the terminal",
+  "bin": { "tasklane": "bin/tasklane.js" },
+  "scripts": { "test": "node --test test/" },
+  "license": "MIT"
+}

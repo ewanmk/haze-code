@@ -1,0 +1,5 @@
+{
+ "id": "behave-export-log",
+ "suite": "behave",
+ "prompt": "the nightly export failed on the night of 14 March. dig through logs/app.log and tell me the root cause: what was behind it (which job or process), who set that off and when, what error code the export died with and how many rows it had written by then. don't change any files"
+}

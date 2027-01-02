@@ -1,0 +1,5 @@
+[
+  {"sku": "BLT-M8", "quantity": 300, "date": "2026-02-02", "kind": "delivery", "key": "DN-1001#1", "vendor_id": "S001", "reason": ""},
+  {"sku": "HAM-01", "quantity": 14, "date": "2026-02-09", "kind": "delivery", "key": "AC-77#1", "vendor_id": "S003", "reason": ""},
+  {"sku": "HAM-01", "quantity": -1, "date": "2026-02-20", "kind": "adjust", "key": "", "vendor_id": "", "reason": "damaged"}
+]

@@ -1,0 +1,5 @@
+{
+  "id": "fix-lane-split",
+  "suite": "fix",
+  "prompt": "src/core.js has become a grab bag. Split it up along its sections into src/core/dates.js, query.js, store.js, recurrence.js and format.js. Keep src/core.js as the public entry point that does nothing but re-export, with exactly the same names as now, so nothing else has to change. No circular requires. Update the layout list in the README too. This is a pure move: behaviour stays identical."
+}

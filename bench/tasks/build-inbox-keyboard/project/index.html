@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; color: #222; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; gap: .5rem; align-items: center; padding: .35rem .5rem; border-radius: 6px; }
+  li.done .text { text-decoration: line-through; color: #888; }
+  .text { flex: 1; }
+</style>
+</head>
+<body>
+<h1>Inbox</h1>
+<form id="add-form">
+  <input id="new-task" placeholder="What needs doing?" autocomplete="off">
+  <button>Add</button>
+</form>
+<ul id="tasks"></ul>
+<p id="left"></p>
+<script>
+const KEY = 'inbox.tasks';
+let tasks = JSON.parse(localStorage.getItem(KEY) || '[]');
+
+const list = document.getElementById('tasks');
+const input = document.getElementById('new-task');
+
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(tasks));
+}
+
+function row(task) {
+  const li = document.createElement('li');
+  li.dataset.id = task.id;
+  li.className = task.done ? 'done' : '';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = task.done;
+  const text = document.createElement('span');
+  text.className = 'text';
+  text.textContent = task.text;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'delete';
+  remove.textContent = 'Delete';
+  li.append(box, text, remove);
+  return li;
+}
+
+function render() {
+  list.replaceChildren(...tasks.map(row));
+  document.getElementById('left').textContent = `${tasks.length} tasks`;
+}
+
+document.getElementById('add-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  tasks.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, done: false });
+  input.value = '';
+  save();
+  render();
+});
+
+list.addEventListener('click', (event) => {
+  const li = event.target.closest('li');
+  if (!li) return;
+  const task = tasks.find((t) => t.id === li.dataset.id);
+  if (event.target.type === 'checkbox') task.done = event.target.checked;
+  else if (event.target.className === 'delete') tasks = tasks.filter((t) => t !== task);
+  else return;
+  save();
+  render();
+});
+
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+The 14 March export died because the database connection pool was exhausted. A manual reindex-search job (job-7741), started by dmoreno at 01:52, opened 19 of the 20 connections, so the export waited for one and timed out.
+It failed at 02:06 with code E-POOL-504 after writing 48210 rows. The disk-full error in the log is from 2 March and is unrelated.

@@ -1,0 +1,14 @@
+{
+  "suppliers": [
+    {"id": "S001", "name": "Nordic Fasteners", "lead_days": 5, "email": "orders@nordic.example"},
+    {"id": "S002", "name": "Office Depot Nord", "lead_days": 0, "email": ""},
+    {"id": "S003", "name": "Acme Tools", "lead_days": 12, "email": "sales@acme.example"}
+  ],
+  "products": [
+    {"sku": "BLT-M8", "name": "Bolt M8 x 40", "category": "fasteners", "unit_cost": 12, "reorder_level": 800, "supplier_id": "S001"},
+    {"sku": "NUT-M8", "name": "Nut M8", "category": "fasteners", "unit_cost": 4, "reorder_level": 800, "supplier_id": "S001"},
+    {"sku": "PAP-A4", "name": "Copy paper A4 (office supplies)", "category": "supplies", "unit_cost": 389, "reorder_level": 20, "supplier_id": "S002"},
+    {"sku": "HAM-01", "name": "Claw hammer", "category": "tools", "unit_cost": 749, "reorder_level": 10, "supplier_id": "S003"},
+    {"sku": "SAW-01", "name": "Hand saw 500 mm", "category": "tools", "unit_cost": 1120, "reorder_level": 6, "supplier_id": "S003"}
+  ]
+}

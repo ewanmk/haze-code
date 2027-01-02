@@ -1,0 +1,5 @@
+{
+  "id": "fix-stock-vendor",
+  "suite": "fix",
+  "prompt": "We're calling them vendors now, not suppliers. Please rename it everywhere: the module and classes, fields like supplier_id (-> vendor_id), Catalogue.supplier() -> vendor(), the `suppliers` command -> `vendors`, --supplier -> --vendor, config keys, the CSV column and the docs. The old command and flag can just go. But people have existing data: old JSON files in the data folder, old config.json keys and delivery CSVs with a `supplier` column must all keep working. Whatever we write from now on uses the new names. Don't touch things that aren't about suppliers (the office \"supplies\" category stays as it is)."
+}

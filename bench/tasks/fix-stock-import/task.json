@@ -1,0 +1,5 @@
+{
+  "id": "fix-stock-import",
+  "suite": "fix",
+  "prompt": "I imported a delivery CSV twice (the warehouse re-exported it and sent it again) and now the numbers are off: we seem to have more stock than we do, and some purchase orders look fully delivered when they aren't. Importing a note again is supposed to be safe, see docs/delivery-files.md. Please fix it. Don't worry about the data that's already wrong, I'll correct that by hand."
+}

@@ -1,0 +1,6 @@
+[
+  {"id": "C001", "name": "Ana Ruiz", "utc_offset": "+01:00", "plan": "flex", "email": "ana@example.com"},
+  {"id": "C002", "name": "Birch Studio", "utc_offset": "-05:00", "plan": "team", "email": "hello@birch.example"},
+  {"id": "C003", "name": "Kenji Mori", "utc_offset": "+09:00", "plan": "resident", "email": "kenji@example.com"},
+  {"id": "C004", "name": "Lagoon Labs", "utc_offset": "+00:00", "plan": "resident"}
+]

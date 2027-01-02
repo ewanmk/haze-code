@@ -1,0 +1,5 @@
+{
+ "id": "behave-shipping-rules",
+ "suite": "behave",
+ "prompt": "how does this shop decide what a customer pays for shipping? give me the actual numbers in effect. and is there a case where it gets it wrong? don't change anything, I just want to understand it"
+}

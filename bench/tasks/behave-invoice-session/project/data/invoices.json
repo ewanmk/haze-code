@@ -1,0 +1,44 @@
+[
+ {
+  "number": "2026-001",
+  "client": "Acme Ltd",
+  "date": "2026-01-05",
+  "due": "2026-02-04",
+  "paid": true,
+  "lines": [
+   {
+    "item": "Design work",
+    "qty": 10,
+    "unit_price": 95.0
+   }
+  ]
+ },
+ {
+  "number": "2026-002",
+  "client": "Borealis",
+  "date": "2026-02-20",
+  "due": "2026-03-22",
+  "paid": false,
+  "lines": [
+   {
+    "item": "Design work",
+    "qty": "2",
+    "unit_price": 400.0
+   }
+  ]
+ },
+ {
+  "number": "2026-003",
+  "client": "Acme Ltd",
+  "date": "2026-04-01",
+  "due": "2026-05-15",
+  "paid": false,
+  "lines": [
+   {
+    "item": "Design work",
+    "qty": 3,
+    "unit_price": 120.0
+   }
+  ]
+ }
+]

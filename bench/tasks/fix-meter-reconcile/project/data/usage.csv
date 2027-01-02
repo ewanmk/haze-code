@@ -1,0 +1,7 @@
+event_id,customer_id,kind,quantity,timestamp
+E1,C001,day_pass,1,2026-03-02T08:10:00Z
+E2,C002,room_minutes,60,2026-03-02T19:30:00-05:00
+E3,C003,day_pass,1,2026-03-03 07:45:00
+E4,C004,print_pages,12,2026-03-03T11:00:00Z
+E5,C002,day_pass,1,2026-03-04 09:00:00
+E6,C001,locker_day,1,2026-03-05T23:30:00+01:00

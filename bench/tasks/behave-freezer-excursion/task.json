@@ -1,0 +1,5 @@
+{
+ "id": "behave-freezer-excursion",
+ "suite": "behave",
+ "prompt": "QA is asking about last week. did any freezer have a real excursion? write it to incident.json as {\"freezer\": \"F00\", \"start\": \"YYYY-MM-DD HH:MM\", \"minutes\": 0, \"peak_c\": 0.0} (peak = warmest reading during it), and in your reply tell me the same plus how many sensor dropout readings there were in the file"
+}

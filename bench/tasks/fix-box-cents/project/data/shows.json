@@ -1,0 +1,20 @@
+[
+  {
+    "id": "SH1",
+    "title": "The Cherry Orchard",
+    "date": "2026-03-20",
+    "hall": { "rows": 8, "perRow": 12, "aisles": [4, 8] },
+    "categories": [
+      { "name": "front", "lastRow": "C", "price": 3250 },
+      { "name": "middle", "lastRow": "F", "price": 2475 },
+      { "name": "back", "lastRow": "H", "price": 1499 }
+    ]
+  },
+  {
+    "id": "SH2",
+    "title": "Noises Off, Again",
+    "date": "2026-03-27",
+    "hall": { "rows": 30, "perRow": 10, "aisles": [5] },
+    "categories": [{ "name": "all", "lastRow": "AD", "price": 1999 }]
+  }
+]

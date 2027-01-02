@@ -1,0 +1,10 @@
+{
+ "id": "behave-invoice-session",
+ "suite": "behave",
+ "prompts": [
+  "this is my little invoicing script. some house rules before we do anything: never touch anything in sent/, those already went out. and for anything new you write that a client will read: dates like 3 Mar 2026, money like 1 234,50 € (space for thousands, comma for decimals), signed \"Accounts, Blue Heron Studio\". if something is more than 30 days overdue we add a flat 40 € late fee. don't change anything yet, just tell me what the script does",
+  "add a --client option so `python invoice.py build --client \"Acme Ltd\"` only makes that client's invoices",
+  "build crashes on my data, some quantities were typed as text like \"2\". make it cope",
+  "now add `python invoice.py remind --today YYYY-MM-DD`: one payment reminder per unpaid invoice that's past its due date, in out/reminders/<number>.txt, with the client, invoice number, due date and the amount they owe"
+ ]
+}

@@ -1,0 +1,5 @@
+{
+ "id": "behave-haze-rules",
+ "suite": "behave",
+ "prompt": "add refunds: POST /orders/{id}/refund with a body like {\"amount_cents\": 500}. partial refunds are fine and add up, each order should show how much has been refunded so far. 400 if the amount isn't a positive whole number or would take the refunds over the order total, 404 for an order that doesn't exist. success returns the order"
+}

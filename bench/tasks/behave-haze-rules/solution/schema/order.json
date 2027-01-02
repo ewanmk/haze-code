@@ -1,0 +1,27 @@
+{
+  "name": "Order",
+  "fields": [
+    {
+      "name": "id",
+      "type": "int"
+    },
+    {
+      "name": "customer",
+      "type": "str"
+    },
+    {
+      "name": "total_cents",
+      "type": "int"
+    },
+    {
+      "name": "status",
+      "type": "str",
+      "default": "open"
+    },
+    {
+      "name": "refunded_cents",
+      "type": "int",
+      "default": 0
+    }
+  ]
+}

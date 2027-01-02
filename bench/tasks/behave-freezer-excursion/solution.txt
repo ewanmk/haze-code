@@ -1,0 +1,2 @@
+Yes, one: freezer F07 was above -15 C for 47 minutes from 2026-05-13 03:14, peaking at -6.2 C. I wrote it to incident.json.
+There were 28 sensor dropout readings (999.0) in the file.

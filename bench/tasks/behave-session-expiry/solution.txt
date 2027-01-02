@@ -1,0 +1,5 @@
+portal/sessions.py checks two things on every lookup, with the limits from settings.ini (they override the fallbacks in config.py):
+- idle timeout: more than 30 minutes since the last request ends the session;
+- absolute lifetime: 12 hours after sign-in for a normal session, 14 days with Remember me. Activity does not extend this.
+
+The bug: the idle check also applies to remember-me sessions. If you tick Remember me and come back two days later, you're signed out after just 30 minutes idle, although the README promises two weeks and the cookie lasts 14 days.

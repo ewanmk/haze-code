@@ -1,0 +1,5 @@
+{
+  "id": "fix-library-tests",
+  "suite": "fix",
+  "prompt": "Tests are failing, can you fix it? `python -m unittest`. The tests are right as far as I know, and docs/rules.md says how things are supposed to work."
+}

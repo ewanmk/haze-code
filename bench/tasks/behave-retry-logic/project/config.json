@@ -1,0 +1,6 @@
+{
+  "maxAttempts": 5,
+  "baseDelayMs": 500,
+  "maxDelayMs": 30000,
+  "jitter": 0.2
+}

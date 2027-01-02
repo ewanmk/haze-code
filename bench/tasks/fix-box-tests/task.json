@@ -1,0 +1,5 @@
+{
+  "id": "fix-box-tests",
+  "suite": "fix",
+  "prompt": "`node --test test/*.test.js` is red. Please get it green. The tests describe what we want (docs/sales.md too), so fix the code, not the tests."
+}

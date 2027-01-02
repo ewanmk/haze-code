@@ -1,0 +1,5 @@
+{
+  "id": "fix-meter-reconcile",
+  "suite": "fix",
+  "prompt": "`reconcile` is hopeless at month end: we have about 6,000 invoices and as many bank lines, and I killed it after 20 minutes. Please make it fast (a few seconds at most for that size). It must give exactly the same results as now, including the order of the matches, because bookkeeping has already signed off on the rules."
+}

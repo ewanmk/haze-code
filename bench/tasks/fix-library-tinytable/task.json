@@ -1,0 +1,5 @@
+{
+  "id": "fix-library-tinytable",
+  "suite": "fix",
+  "prompt": "I dropped the new release of tinytable into vendor/ and now the library app is broken. Please update our code to the new API (there's a CHANGELOG next to it). Don't edit anything under vendor/. Our own functions and commands should behave and return what they did before."
+}

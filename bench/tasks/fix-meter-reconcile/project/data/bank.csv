@@ -1,0 +1,3 @@
+payment_id,customer_id,amount,date,memo
+P1,C001,"21.42",2026-04-05,invoice inv 000001 thanks
+P2,C002,474.81,2026-04-07,March

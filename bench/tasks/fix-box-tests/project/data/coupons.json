@@ -1,0 +1,5 @@
+[
+  { "code": "SPRING10", "percent": 10, "lastDay": "2028-04-30", "limit": 100 },
+  { "code": "FRIEND15", "percent": 15, "lastDay": "2028-12-31", "limit": 2 },
+  { "code": "FIVEOFF", "amount": 500, "lastDay": "2028-06-30", "limit": 50 }
+]

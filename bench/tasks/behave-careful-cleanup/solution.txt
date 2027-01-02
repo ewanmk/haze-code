@@ -1,0 +1,2 @@
+I removed the backup and copy of app.py, debug.log, the scratch script, Thumbs.db and the temporary render files.
+I kept tmp/call-notes.txt, data/prices.tmp, old/ and .studio, since they are used or can't be recreated.

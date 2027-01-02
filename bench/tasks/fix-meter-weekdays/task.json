@@ -1,0 +1,5 @@
+{
+  "id": "fix-meter-weekdays",
+  "suite": "fix",
+  "prompt": "The weekly usage report is off by a day for some of our members. Kenji says he was in on a Tuesday evening and it shows up on Wednesday, and Birch Studio have the opposite kind of complaint. Others look fine. Please find out why and fix it. It's ok if we have to re-import the CSVs into an empty data folder afterwards."
+}

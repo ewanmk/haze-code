@@ -1,0 +1,7 @@
+{
+  "name": "boxoffice",
+  "version": "2.3.0",
+  "description": "Ticket sales for a small theatre",
+  "scripts": { "test": "node --test test/" },
+  "private": true
+}

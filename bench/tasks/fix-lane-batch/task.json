@@ -1,0 +1,5 @@
+{
+  "id": "fix-lane-batch",
+  "suite": "fix",
+  "prompt": "My monday script (`tasklane run ...`) prints stale stuff: after it retags, reprioritises or reschedules things, the listings and stats further down still show how it was before. If I run the same commands one at a time it's all correct. Can you sort it out?"
+}

@@ -1,0 +1,6 @@
+[
+  {"number": "PO-0001", "supplier_id": "S001", "created": "2026-02-25", "lines": [
+    {"sku": "BLT-M8", "ordered": 500, "received": 0},
+    {"sku": "NUT-M8", "ordered": 900, "received": 0}
+  ]}
+]
