@@ -45,6 +45,7 @@ AUTO_PLAN = False             # the architect of a stack plans every request bef
 CHECK_TRIES = 2               # how often the automatic checks send the model back to work
 STAGE_LINES = 3               # smaller changes don't go to the other models of a stack
 STAGE_STEPS = 40
+PATIENCE = 14                 # steps without an edit after which the builder of a stack counts as stuck. 5 of 7 such runs failed
 REVIEW_LINES, REVIEW_STEPS = 12, 20      # smaller changes don't need it; steps for putting right what it found
 SAVED = ("model_id", "mode", "think", "effort", "title", "created", "updated", "messages", "display", "todo",
          "pending_notes", "system", "calib", "personality", "plan", "before_plan")
@@ -135,6 +136,16 @@ How to do it:
 3. Fix what you showed, with the smallest edit that does it, and run it again. Code that works stays as it is: no restyling, no renaming, no extras.
 4. If everything holds, change nothing. That is a good result.
 Finish with the complete answer to the user, as if it were the only one they read: what was done for their request, and what you ran to check it. Don't write about the other model."""
+
+RESCUE = """
+
+# Your part
+Another model of the user's stack worked on this request, went in circles and did not finish. You take over and finish it.
+1. Start from the request below, not from the other model's theory. That theory got it stuck, so it is probably wrong or aimed at the wrong place.
+2. What it changed is still in the files. Keep what is right, put back what isn't.
+3. Find the cause by running code: a small script that shows the problem is worth more than reading on. Then make the change early and improve it, rather than reading everything first.
+4. Run the project's tests for the part you changed, and delete your scratch files.
+Finish with the complete answer to the user, as if it were the only one they read. Don't write about the other model."""
 
 BRIEF = "[Brief of the earlier part of this session]"
 SUMMARY_PROMPT = """Write a brief of the conversation above for your future self, who will continue the work without seeing it. Facts only, no speculation. Include:
@@ -264,6 +275,7 @@ class Session:
         self.stats = {}
         self.deleted = False
         self.recent_calls: list[str] = []
+        self.stuck = False            # the builder went in circles or ran out of steps
         self.changed = False          # whether this request has edited a file or run a command
         self.schema_chars = tools.SCHEMA_CHARS
         self.role = "build"           # whose turn it is, when a stack is chosen
@@ -843,15 +855,20 @@ class Session:
         since = len(self.display)
         for left in range(HOOK_TRIES, -1, -1):
             self.changed = False
-            said = self._check(self._loop(self.messages, schemas, slot=0, depth=0), schemas, since)
+            other = stacks.rescuer(self.model_id) if self.role == "build" else ""
+            said, asked = self._check(self._loop(self.messages, schemas, slot=0, depth=0, patience=PATIENCE if other else 0), schemas, since), told or text
+            if images:
+                asked += f"\n\n(With {len(images)} attached picture(s) that you can't see.)"
+            rescued, self.stuck = self.stuck and not self.cancel.is_set(), False
+            if rescued:
+                said = self._stage(other, ["check"], asked, "", schemas, since)
             if self.role == "plan":
                 self.plan = said or self.plan
                 self.emit("session", {"plan": bool(self.plan)})
                 return
             if said and left == HOOK_TRIES:
-                after = self._stages(since)
-                found = "" if after else self._second_look(told or text, since)
-                asked = (told or text) + (f"\n\n(With {len(images)} attached picture(s) that you can't see.)" if images else "")
+                after = [(m, roles) for m, roles in self._stages(since) if not rescued or m != other]
+                found = "" if after or rescued else self._second_look(told or text, since)
                 for model_id, roles in after:
                     self._stage(model_id, roles, asked, said, schemas, since)
                 if self.cancel.is_set():
@@ -946,40 +963,48 @@ class Session:
                 setattr(self, k, v)
             self.aside, self.worker, self.role, self.ctx.files_read, self.recent_calls = None, "", "build", read, []
 
-    def _stage(self, model_id, roles, asked, said, schemas, since) -> None:
+    def _stage(self, model_id, roles, asked, said, schemas, since) -> str:
+        """Let another model of the stack look at a finished change, or finish what the builder couldn't (then it has `said` nothing).
+        What it answers."""
         before, diffs, _ = self._changes(since)
         earlier = [m["content"] if isinstance(m["content"], str) else m["content"][0].get("text", "") for m in self.messages if m["role"] == "user"
                    and (m.get("_meta") or {}).get("item")]
         earlier = earlier[:-1][-6:]
+        thoughts = [(i.get("text") or i.get("reasoning") or "").strip()[-500:] for i in self.display[since:] if i["kind"] == "assistant" and not i.get("sub")][-4:]
         start, names = len(self.display), " and ".join(stacks.ROLES[r][0].lower() for r in roles)
         with self._as(model_id, roles):
-            self.add_display({"kind": "stage", "roles": roles, "model": self.model().get("name", ""), "text": ""})
+            self.add_display({"kind": "stage", "roles": roles, "model": self.model().get("name", ""), "text": "" if said else "takes over"})
             if not self._ensure_model():
-                return
+                return ""
             self._build_system()
-            self.system += STAGE.format(parts="\n".join("- " + stacks.ROLES[r][2] for r in roles))
+            self.system += RESCUE if not said else STAGE.format(parts="\n".join("- " + stacks.ROLES[r][2] for r in roles))
             parts = [f"# The request, word for word\n{asked}"]
             if earlier:
                 parts.append("# What the user said before that, oldest first\n" + tools.clip("\n---\n".join(earlier), 6000, "these messages"))
             if self.plan:
                 parts.append("# The plan the user agreed to\n" + tools.clip(self.plan, 6000, "the plan"))
-            parts.append("# The other model's report\n" + tools.clip(said, 3000, "the report"))
+            parts.append("# The other model's report\n" + tools.clip(said, 3000, "the report") if said else
+                         "# The other model's last thoughts\n" + ("\n...\n".join(thoughts) or "(none)"))
             parts.append("# What it changed\n" + tools.clip("\n\n".join(f"{tools.rel(self.ctx, Path(p))}{' (new file)' if before[p] is None else ''}\n" + "\n".join(ds)
-                                                             for p, ds in diffs.items()), 24_000, "the changes"))
+                                                             for p, ds in diffs.items()) or "(nothing)", 24_000, "the changes"))
             self.messages.append({"role": "user", "content": "\n\n".join(parts)})
-            result = self._check(self._loop(self.messages, schemas, slot=0, depth=0, max_steps=STAGE_STEPS), schemas, start)
+            result = self._check(self._loop(self.messages, schemas, slot=0, depth=0, max_steps=STAGE_STEPS if said else None), schemas, start)
             fixed = [tools.rel(self.ctx, Path(p)) for p in self._changes(start)[0]]
         if result:
-            self.pending_notes.append(f"After your last answer, the {names} of this stack looked at your change" + (
+            self.pending_notes.append(("After your last answer, " if said else "You got stuck, so ") + f"the {names} of this stack " + (
+                "looked at your change" if said else "finished the request") + (
                 f" and edited {', '.join(fixed)}. Read these again before you rely on them." if fixed else " and left it as it was.")
                 + f" The user got this final answer:\n{tools.clip(result, 2500, 'the answer')}")
+        return result
 
-    def _loop(self, msgs, schemas, slot, depth, max_steps=None):
+    def _loop(self, msgs, schemas, slot, depth, max_steps=None, patience=0):
         think_limit, reply_limit, _ = EFFORT[self.effort]
         max_steps = max_steps or config.load_settings().get("max_steps", 60)
         m, target = self.model(), self.target()
-        empty_nudged = False
+        empty_nudged, edited = False, 0
         for step in range(max_steps):
+            if patience and step - edited >= patience:
+                break
             if self.cancel.is_set():
                 self.notice("Stopped.")
                 return ""
@@ -1054,6 +1079,8 @@ class Session:
                     res = tools.Result(f"{name} is not available to the sub-agent.", ok=False)
                 else:
                     res = self._call(name, args, depth)
+                    if res.ok and tools.risk(name, args) == "edit":
+                        edited = step + 1
                 images += res.images
                 msgs.append(self._tool_msg(tc, name, tools.describe_call(name, args), res.text))
             if images:
@@ -1061,7 +1088,8 @@ class Session:
                              + [{"type": "image_url", "image_url": {"url": u}} for u in images]})
             if depth == 0:
                 self.save()
-        if depth == 0:
+        self.stuck = bool(patience)
+        if depth == 0 and not patience:
             self.notice(f"Reached the {max_steps}-step limit for one request. Say 'continue' to keep going.")
         return ""
 

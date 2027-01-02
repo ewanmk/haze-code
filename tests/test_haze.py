@@ -1166,6 +1166,30 @@ class Stacks(Base):
         self.assertTrue(any(n.startswith("Ask mode") for n in self.s.pending_notes))
         self.s.mode = "bypass"
 
+    def test_a_stuck_builder_is_relieved(self):
+        self.put("b.txt", "hello")
+        look = [("", [("grep", {"pattern": f"x{i}"})], f"Maybe it is {i}.") for i in range(3)]
+        FakeModel.script = look + [("", [("write_file", {"path": "a.py", "content": "x = 1\ny = 2\nz = 3\n"})]), ("Wrote it.", [])]
+        with mock.patch.object(agent, "PATIENCE", 3):
+            self.s.submit("write x")
+            self.finish()
+        self.assertEqual(FakeModel.script, [])
+        self.assertEqual(self.used, ["one", "two"])                            # and no check by the same model afterwards
+        told = FakeModel.seen[3]["messages"]
+        self.assertIn("did not finish", told[0]["content"])
+        self.assertIn("Maybe it is 2.", told[1]["content"])
+        self.assertEqual(self.s.display[-1]["text"], "Wrote it.")
+        self.assertIn("You got stuck", self.s.pending_notes[-1])
+        self.assertFalse(self.s.stuck)
+
+    def test_a_single_model_has_all_its_steps(self):
+        self.s.model_id = "one"
+        FakeModel.script = [("", [("grep", {"pattern": f"x{i}"})]) for i in range(5)] + [("Nothing there.", [])]
+        with mock.patch.object(agent, "PATIENCE", 3):
+            self.s.submit("look")
+            self.finish()
+        self.assertEqual(FakeModel.script, [])
+
     def test_an_answer_needs_no_checker(self):
         FakeModel.script = [("42.", [])]
         self.s.submit("what is 6 * 7?")

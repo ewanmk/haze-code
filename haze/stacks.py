@@ -126,6 +126,13 @@ def called_for(paths: list[str], added: str) -> list[str]:
     return roles
 
 
+def rescuer(chosen: str) -> str:
+    """The model that takes over when the builder is stuck: the checker, if that is another model."""
+    s = get(chosen)
+    other = s["roles"].get("check", "") if s else ""
+    return other if s and other != s["roles"]["build"] else ""
+
+
 def stages(chosen: str, roles: list[str]) -> list[tuple[str, list[str]]]:
     """[(model, its roles)] after the build. A role the stack has no model of its own for goes to the checker, and
     the builder is never asked to check itself: that found next to nothing in the benchmark."""

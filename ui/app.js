@@ -233,7 +233,7 @@ function renderItem(it, old) {
     case "assistant": return renderAssistant(it, old);
     case "tool": return renderTool(it, old);
     case "notice": return el("div", "notice", it.text);
-    case "stage": return el("div", "stage", `${it.roles.map(roleName).join(" and ")} \u00b7 ${it.model}`);
+    case "stage": return el("div", "stage", `${it.roles.map(roleName).join(" and ")} \u00b7 ${it.model}${it.text ? " " + it.text : ""}`);
     case "error": {
       const d = el("div", "error", it.text);
       if (it.open) { const b = el("button", "btn", "Open settings"); b.onclick = () => openSettings(it.open); d.append(b); }

@@ -122,18 +122,19 @@ def _events(t, path, body, headers, cancel):
 
 llm._events = _events
 
-if variant.get("stack") and hasattr(agent.Session, "_stages"):
-    real_stages = agent.Session._stages
+if variant.get("stack") and hasattr(agent.Session, "_stage"):
+    real_stage, seen = agent.Session._stage, set()
 
-    def _stages(self, since):
+    def _stage(self, *a):
         """Keep the project as the builder left it, so that run.py can judge what the other models added."""
-        after, kept = real_stages(self, since), home.parent / "before"
-        shutil.rmtree(kept, ignore_errors=True)              # several prompts: the last one counts
-        if after:
+        kept, asked = home.parent / "before", sum(i["kind"] == "user" for i in self.display)
+        if asked not in seen:                                # several prompts: the last one counts
+            seen.add(asked)
+            shutil.rmtree(kept, ignore_errors=True)
             shutil.copytree(job["cwd"], kept, symlinks=True)
             (out / "before-final.txt").write_text(next((i["text"] for i in reversed(self.display) if i["kind"] == "assistant" and i.get("text")), ""), encoding="utf-8")
-        return after
-    agent.Session._stages = _stages
+        return real_stage(self, *a)
+    agent.Session._stage = _stage
 
 if variant.get("patch"):                                    # quick experiments: code that changes the loaded modules
     exec(compile(Path(variant["patch"]).read_text(encoding="utf-8"), variant["patch"], "exec"),
@@ -180,7 +181,7 @@ final = next((i["text"] for i in reversed(s.display) if i["kind"] == "assistant"
     "secs": round(secs, 1), "late": bool(late), "error": error[:2000], "steps": len(requests),
     "read": sum(r["read"] or 0 for r in requests), "cached": sum(r["cached"] or 0 for r in requests), "wrote": sum(r["wrote"] or 0 for r in requests),
     "tool_secs": round(sum(c["secs"] for c in calls), 1), "calls": calls, "swaps": len(swaps),
-    "stages": [{"roles": i["roles"], "edits": sum(bool(j.get("undo")) for j in s.display[n:])} for n, i in enumerate(s.display) if i["kind"] == "stage"],
+    "stages": [{"roles": i["roles"], "rescue": bool(i.get("text")), "edits": sum(bool(j.get("undo")) for j in s.display[n:])} for n, i in enumerate(s.display) if i["kind"] == "stage"],
     "checks": sum(i.get("name") == "checks" for i in s.display),
     "by": {m: {k: sum(r[k] or 0 for r in requests if r["model"] == m) for k in ("read", "wrote")} for m in {r["model"] for r in requests}}, "requests": requests,
     "notices": [i["text"] for i in s.display if i["kind"] == "notice"]}), encoding="utf-8")
