@@ -41,7 +41,6 @@ EFFORT = {
                          "change, and review your own result critically before you answer."),
 }
 REVIEW_AT = ("high", "max")   # effort levels where a local model's finished change is compared with the request once more
-AUTO_PLAN = False             # the architect of a stack plans every request before the builder starts
 CHECK_TRIES = 2               # how often the automatic checks send the model back to work
 STAGE_LINES = 3               # smaller changes don't go to the other models of a stack
 STAGE_STEPS = 40
@@ -834,12 +833,6 @@ class Session:
         self.pending_notes = []
         if self.mode == "plan" and not any(n.startswith("Plan mode") for n in notes):
             notes = notes + ["Plan mode is on: read and research only, then give the whole plan again with what changed. Do not edit or run changing commands."]
-        if AUTO_PLAN and self.role == "build":
-            plan = self._plan_first(told or text)
-            if self.cancel.is_set() or not self._ensure_model():
-                return
-            if plan:
-                notes = notes + [f"Another developer read the code and made this plan for the request below. Where they differ, the request counts:\n{plan}"]
         body = ("\n\n".join(f"[Haze note] {n}" for n in notes) + "\n\n" if notes else "") + (told or text)
         if self.personality in REMINDER:
             body += "\n\n" + REMINDER[self.personality]
@@ -887,18 +880,6 @@ class Session:
             if left:
                 self.messages.append({"role": "user", "content": failed})
         self.notice(f"Your hook still fails after {HOOK_TRIES} tries to fix it, so it stopped here.")
-
-    def _plan_first(self, asked) -> str:
-        planner = stacks.model_for(self.model_id, "plan")
-        if planner == stacks.model_for(self.model_id):
-            return ""
-        with self._as(planner, ["plan"]):
-            self.add_display({"kind": "stage", "roles": ["plan"], "model": self.model().get("name", ""), "text": ""})
-            if not self._ensure_model():
-                return ""
-            self._build_system()
-            self.messages.append({"role": "user", "content": f"[Haze note] {PLAN}\n\n{asked}"})
-            return self._loop(self.messages, tools.schemas(tools.SUBAGENT_TOOLS), slot=0, depth=0, max_steps=STAGE_STEPS) or ""
 
     def build_plan(self):
         """Carry out the plan from Plan mode, in the mode the session had before it."""

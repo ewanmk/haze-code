@@ -1137,17 +1137,6 @@ class Stacks(Base):
         self.finish()
         self.assertIn("1. a.py: add(a, b) adds", FakeModel.seen[2]["messages"][1]["content"])
 
-    def test_planning_every_request(self):
-        sid = stacks.put("Planned", {"build": "one", "plan": "two"})["id"]
-        self.s.model_id = sid
-        FakeModel.script = [("1. Do it.", [])] + self.build
-        with mock.patch.object(agent, "AUTO_PLAN", True):
-            self.s.submit("go")
-            self.finish()
-        self.assertEqual(self.used, ["two", "one"] if len(self.used) == 2 else ["one", "two", "one"])
-        self.assertIn("1. Do it.", FakeModel.seen[1]["messages"][-1]["content"])
-        self.assertNotIn("write_file", json.dumps(FakeModel.seen[0]["tools"]))
-
     def test_the_builder_comes_back(self):
         loaded, status = [], engine.main.status()
         FakeModel.script = self.build + [("Fine.", [])]
