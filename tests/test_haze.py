@@ -1148,6 +1148,24 @@ class Stacks(Base):
         self.assertIn("1. Do it.", FakeModel.seen[1]["messages"][-1]["content"])
         self.assertNotIn("write_file", json.dumps(FakeModel.seen[0]["tools"]))
 
+    def test_the_builder_comes_back(self):
+        loaded, status = [], engine.main.status()
+        FakeModel.script = self.build + [("Fine.", [])]
+        with mock.patch.object(engine.main, "load", loaded.append), mock.patch.object(engine.main, "status", lambda: {**status, "model": self.used[-1]}):
+            self.s.submit("go")
+            self.finish()
+        self.assertEqual(loaded, ["one"])
+        # when a stack is removed, its builder goes on
+        agent.sessions.adopt(self.s)
+        agent.sessions.replace_model(self.stack["id"], "one")
+        self.assertEqual(self.s.model_id, "one")
+
+    def test_a_note_from_during_a_stage_is_kept(self):
+        with self.s._as("two", ["check"]):
+            self.s.set_mode("ask")
+        self.assertTrue(any(n.startswith("Ask mode") for n in self.s.pending_notes))
+        self.s.mode = "bypass"
+
     def test_an_answer_needs_no_checker(self):
         FakeModel.script = [("42.", [])]
         self.s.submit("what is 6 * 7?")

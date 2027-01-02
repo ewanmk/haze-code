@@ -225,7 +225,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stacks/pair":
             return self._json(stacks.take_offer())
         if path == "/api/stacks/remove":
+            builder = stacks.model_for(b["id"])
             stacks.remove(b["id"])
+            agent.sessions.replace_model(b["id"], builder)
+            if config.load_settings()["model"] == b["id"]:
+                config.save_settings(model=builder)
             return self._json({"ok": True})
         if parts[:2] == ["api", "mcp"]:
             return self._json(self._mcp(parts[2], b))

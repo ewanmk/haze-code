@@ -676,12 +676,22 @@ class Session:
             self.emit("busy", {"busy": False})
             self.emit("context", self.context_info())
             bus.publish("sessions", {})
+            self._warm_up()
+
+    def _warm_up(self):
+        """Put a stack's builder back on the graphics card while the user reads, so that the next message doesn't wait for it."""
+        self.role = "build"
+        if stacks.get(self.model_id) and engine.main.status()["model"] != self.model().get("id") and not sessions.busy():
+            try:
+                engine.main.load(self.model()["id"])
+            except ValueError:
+                pass                      # the next message says what is wrong
 
     def _slash(self, t):
         cmd, _, arg = t[1:].partition(" ")
         arg = arg.strip()
         if cmd == "clear":
-            self.messages, self.display, self.todo, self.pending_notes = [], [], [], []
+            self.messages, self.display, self.todo, self.pending_notes, self.plan = [], [], [], [], ""
             self.title, self.recent_calls, self.stats = "", [], {}
             self.ctx.files_read.clear()
             self.ctx.page_cache.clear()
@@ -841,8 +851,9 @@ class Session:
             if said and left == HOOK_TRIES:
                 after = self._stages(since)
                 found = "" if after else self._second_look(told or text, since)
+                asked = (told or text) + (f"\n\n(With {len(images)} attached picture(s) that you can't see.)" if images else "")
                 for model_id, roles in after:
-                    self._stage(model_id, roles, told or text, said, schemas, since)
+                    self._stage(model_id, roles, asked, said, schemas, since)
                 if self.cancel.is_set():
                     return
                 if found:
@@ -930,15 +941,16 @@ class Session:
         try:
             yield
         finally:
+            self.aside["pending_notes"] = self.aside["pending_notes"] + self.pending_notes       # the user may have changed the mode meanwhile
             for k, v in self.aside.items():
                 setattr(self, k, v)
             self.aside, self.worker, self.role, self.ctx.files_read, self.recent_calls = None, "", "build", read, []
 
     def _stage(self, model_id, roles, asked, said, schemas, since) -> None:
         before, diffs, _ = self._changes(since)
-        earlier = [m["content"] if isinstance(m["content"], str) else m["content"][0].get("text", "") for m in self.messages[:-1] if m["role"] == "user"
+        earlier = [m["content"] if isinstance(m["content"], str) else m["content"][0].get("text", "") for m in self.messages if m["role"] == "user"
                    and (m.get("_meta") or {}).get("item")]
-        earlier = [x for x in earlier if x != asked][-6:]
+        earlier = earlier[:-1][-6:]
         start, names = len(self.display), " and ".join(stacks.ROLES[r][0].lower() for r in roles)
         with self._as(model_id, roles):
             self.add_display({"kind": "stage", "roles": roles, "model": self.model().get("name", ""), "text": ""})
@@ -1367,6 +1379,18 @@ class Sessions:
             if sid not in self.live:
                 self.live[sid] = Session.load(sid)
             return self.live[sid]
+
+    def busy(self) -> bool:
+        with self.lock:
+            return any(s.busy for s in self.live.values())
+
+    def replace_model(self, old, new):
+        """A stack is gone: sessions that are open go on with its builder."""
+        with self.lock:
+            found = [s for s in self.live.values() if s.model_id == old]
+        for s in found:
+            s.model_id = new
+            s.save()
 
     def delete(self, sid):
         with self.lock:
