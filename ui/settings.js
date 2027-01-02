@@ -282,7 +282,7 @@ function fastRow() {
   const f = S.data.fast;
   if (!f) return null;
   const c = el("div", "card notice-card");
-  c.append(el("b", null, "Your graphics card can run Qwen4 35B several times faster"),
+  c.append(el("b", null, "Your graphics card can run Qwen4 35B 2 to 4 times faster"),
     el("p", null, `Basalt is an engine made for RTX 50 cards. Haze Code downloads it from its page on GitHub, and ${f.name} from Hugging Face. Your other models stay as they are.`),
     line(button(`Download ${f.size_gb} GB`, async () => { await api("/api/engine/fast", {}); await refreshState(); showSettings("models"); }, "btn primary")));
   return c;

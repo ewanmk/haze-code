@@ -24,7 +24,8 @@ well: they are 44 GB together and off by default. The installer isn't signed, so
 
 Models on your PC run on [llama.cpp](https://github.com/ggml-org/llama.cpp), which Haze Code offers to download once. With an
 RTX 50 card, Settings > Models also offers Qwen4 35B on [Basalt](https://github.com/jesdga95/basalt), an engine made for those
-cards: the same model, several times faster.
+cards. It is the same model in another file (34 GB). On an RTX 5070 it writes 2 to 4 times as fast and reads almost 4 times as fast. Loading takes longer,
+because it is read from the disk each time: a minute from a SATA SSD.
 
 ## Your messages
 

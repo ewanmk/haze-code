@@ -47,4 +47,21 @@ What some 2,000 runs on the other tasks said about single ideas:
 - No gain: a shorter system prompt (it was worse), a warning against thinking too long, checking a file's syntax after each edit, clearing old
   output earlier, running a command together with an edit, a higher temperature.
 
+## The two engines on a PC
+
+Qwen4 35B-A3B on an RTX 5070 (12 GB), i9-10900K, DDR4 memory and a SATA SSD, from `speed.py --quick`, in tokens per second. The files differ:
+Q4_K_M for llama.cpp, NVFP4 for Basalt.
+
+| | llama.cpp | Basalt |
+|---|---|---|
+| reading a new prompt | 1,823 | 6,847 |
+| writing prose | 82 | 199 |
+| writing code | 82 | 229 |
+| giving a file back with a small change | 67 | 295 |
+| thinking | 84 | 178 |
+| wait before each step of an agent run | 1.5 s | 0.6 s |
+| loading | 18 s (56 s the first time) | 61 to 74 s |
+
+Two tasks from `fix`, one run each at medium effort, both solved on both engines: 71 and 95 seconds on llama.cpp, 41 and 52 on Basalt.
+
 `speed.py` times a model server alone. `TASKS.md` explains how to write a task.

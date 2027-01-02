@@ -1264,6 +1264,11 @@ class Basalt(unittest.TestCase):
         self.assertNotIn(engine.API_KEY, text)
         self.assertEqual(args[-1], engine.API_KEY)
 
+    def test_the_reason_it_failed_is_not_lost_between_empty_lines(self):
+        s = engine.Server("empty-lines", 1)
+        s.log_path.write_text("[server] the card is full\n" + "\n" * 40 + "[server] stopped\r\n\r\n", encoding="utf-8")
+        self.assertEqual(s.log_tail(25).split("\n"), ["[server] the card is full", "[server] stopped", ""])
+
     def test_requests_leave_out_what_it_does_not_know(self):
         for m, left in ((self.M, False), ({"files": {"model": "x.gguf"}}, True)):
             with mock.patch.object(llm, "_events", return_value=iter([])) as sent:

@@ -1,4 +1,4 @@
-"""The second engine: Basalt, which runs Qwen4 35B several times faster than llama.cpp on NVIDIA's RTX 50 cards.
+"""The second engine: Basalt, which runs Qwen4 35B 2 to 4 times faster than llama.cpp on NVIDIA's RTX 50 cards.
 
 https://github.com/jesdga95/basalt. It only knows those cards (the "Blackwell" generation) and its own model files, which
 end in .basalt, so the file decides which engine a model gets. It is installed when the first such model is downloaded:
@@ -27,7 +27,7 @@ MODEL = {                      # offered under Settings, Models on PCs with such
     "revision": "e986e975935d96b01f491dd9f9bf4ca9dce112d5", "files": {"model": "qwen4-35b-a3b-fast/Qwen4-35B-A3B-NVFP4.basalt"},
     "quant": "NVFP4", "params": "35B MoE, 3B active", "kind": "moe", "size_gb": 34.4, "ctx": 65536, "ctx_max": 262144,
     "vision": False, "thinking": True, "tools": True, "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-    "blurb": "The same model on Basalt, an engine made for RTX 50 cards. Several times faster.",
+    "blurb": "The same model on Basalt, an engine made for RTX 50 cards. 2 to 4 times faster, but it takes longer to load.",
 }
 FOLDER = config.HOME / f"basalt-{VERSION}"
 EXE = FOLDER / "bin" / ("basalt.exe" if os.name == "nt" else "basalt")

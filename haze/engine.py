@@ -135,7 +135,7 @@ class Server:
     def log_tail(self, n=40) -> str:
         try:
             with open(self.log_path, encoding="utf-8", errors="replace") as f:
-                return "".join(deque(f, n))
+                return "".join(deque((line for line in f if line.strip()), n))         # Basalt writes many empty ones
         except OSError:
             return ""
 
@@ -218,6 +218,7 @@ class Server:
                                         env=basalt.environment() if fast else None)
             with self.lock:
                 if self.model is not m:   # superseded while starting
+                    _kill(proc.pid)
                     proc.kill()
                     return
                 self.proc = proc
