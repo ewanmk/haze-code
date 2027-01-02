@@ -8,7 +8,7 @@ import os
 import threading
 from pathlib import Path
 
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 
 PROJECT = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("HAZE_HOME", Path.home() / "Haze Code"))
